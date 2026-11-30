@@ -66,6 +66,7 @@ import { VclModule } from './components/VclModule';
 import SustainabilityModule from './components/SustainabilityModule';
 import RutinasModule from './components/RutinasModule';
 import { CampaignsModule } from './components/CampaignsModule';
+import LlantasModule from './components/LlantasModule';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
   LineChart, Line, Legend, ReferenceLine, LabelList
@@ -137,11 +138,11 @@ import {
   RefreshCw, Users, Truck, Search, Shield, ShieldCheck, Gavel, Menu, LogOut, Loader2, 
   Building2, ListFilter, CalendarDays, ClipboardList, Sparkles, Droplets, 
   Disc, Store, Gauge, Plus, History, Filter, Hash, Calendar, Clock, MapPin,
-  UserCircle, UserCheck, LayoutGrid, Settings, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Wrench, Lock, X, Check, TrendingUp, Activity, Fuel, ClipboardCheck, Link as LinkIcon, AlertTriangle, Zap, Flame, FileSpreadsheet, Download, Boxes, Package, Camera
+  UserCircle, UserCheck, LayoutGrid, Settings, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Wrench, Lock, X, Check, TrendingUp, Activity, Fuel, ClipboardCheck, Link as LinkIcon, AlertTriangle, Zap, Flame, FileSpreadsheet, Download, Boxes, Package, Camera, CircleDot
 } from 'lucide-react';
 
 type AppMode = 'root_menu' | 'flota_menu' | 'camiones' | 'montacargas' | 'talleres' | 'rutinas' | 'campanas';
-type ActiveView = 'categories_dashboard' | 'vehiculos' | 'comparendos' | 'comparendos_montacargas' | 'preventivos_montacargas' | 'estandar_flt' | 'auditoria_montacargas' | 'cierre_montacargas' | 'novedades_checklist_flt' | 'inventario_diario' | 'kilometrajes' | 'novedades' | 'cierre_novedades' | 'fives' | 'lavados' | 'limpieza' | 'calibraciones' | 'visitas' | 'disponibilidad' | 'indicadoresDisponibilidad' | 'indicadoresOperativos' | 'checklist' | 'rendimiento' | 'adherencia' | 'adherencia_conductores' | 'correctivos' | 'indisponibilidad' | 'operadores' | 'torre_preventivos' | 'estandar_flota' | 'auditoria_calidad_seguridad' | 'mttr' | 'vcl' | 'sostenibilidad' | 'rutinas' | 'varadas' | 'repuestos';
+type ActiveView = 'categories_dashboard' | 'vehiculos' | 'comparendos' | 'comparendos_montacargas' | 'preventivos_montacargas' | 'estandar_flt' | 'auditoria_montacargas' | 'cierre_montacargas' | 'novedades_checklist_flt' | 'inventario_diario' | 'kilometrajes' | 'novedades' | 'cierre_novedades' | 'fives' | 'lavados' | 'limpieza' | 'calibraciones' | 'visitas' | 'disponibilidad' | 'indicadoresDisponibilidad' | 'indicadoresOperativos' | 'checklist' | 'rendimiento' | 'adherencia' | 'adherencia_conductores' | 'correctivos' | 'indisponibilidad' | 'operadores' | 'torre_preventivos' | 'estandar_flota' | 'auditoria_calidad_seguridad' | 'mttr' | 'vcl' | 'sostenibilidad' | 'rutinas' | 'varadas' | 'repuestos' | 'llantas';
 
 const CATEGORY_CHUNKS = {
   doc: {
@@ -163,6 +164,7 @@ const CATEGORY_CHUNKS = {
     colorTheme: 'emerald',
     icon: Settings,
     items: [
+      { id: 'llantas', label: 'Llantas', icon: CircleDot },
       { id: 'inventario_diario', label: 'Inventario Diario (Fotos)', icon: Camera },
       { id: 'novedades', label: 'Reporte de Novedades', icon: ClipboardList },
       { id: 'kilometrajes', label: 'Kilometrajes', icon: Gauge },
@@ -2245,6 +2247,10 @@ const App: React.FC = () => {
 
           {activeView === 'checklist' && (
             <CheckListModule checkLists={checkLists} />
+          )}
+
+          {activeView === 'llantas' && (
+            <LlantasModule />
           )}
 
           {activeView === 'rendimiento' && (
