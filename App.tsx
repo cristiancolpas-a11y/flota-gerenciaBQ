@@ -1445,43 +1445,6 @@ const App: React.FC = () => {
                 Supervisión centralizada de flota vehicular, talleres aliados, rutinas de inspección y campañas operativas.
               </p>
 
-              {/* Selector de archivos simple para cargar video local */}
-              <div className="pt-3 flex flex-wrap items-center gap-3">
-                <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 bg-slate-800/90 hover:bg-slate-700 border border-slate-600/60 rounded-xl text-xs font-semibold text-slate-200 shadow-lg hover:border-slate-500 transition">
-                  <Camera size={14} className="text-[#FBBF24]" />
-                  <span>Cargar / Cambiar video local</span>
-                  <input
-                    type="file"
-                    accept="video/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const url = URL.createObjectURL(file);
-                        setCustomVideoSrc(url);
-                        try {
-                          localStorage.setItem('custom_video_src', url);
-                        } catch {}
-                      }
-                    }}
-                    className="hidden"
-                  />
-                </label>
-                {customVideoSrc !== '/assets/aistudio/Cami_n_conduciendo_frente_a_estadio_aa9b9bac_fa1f027b.mp4' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const def = '/assets/aistudio/Cami_n_conduciendo_frente_a_estadio_aa9b9bac_fa1f027b.mp4';
-                      setCustomVideoSrc(def);
-                      try {
-                        localStorage.setItem('custom_video_src', def);
-                      } catch {}
-                    }}
-                    className="text-xs text-slate-400 hover:text-white underline transition py-1"
-                  >
-                    Restaurar video por defecto
-                  </button>
-                )}
-              </div>
             </div>
 
             {/* Grid de 4 Tarjetas Horizontales (Acabado Mate Pulido) */}
