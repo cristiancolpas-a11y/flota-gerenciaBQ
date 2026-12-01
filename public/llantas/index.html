@@ -1770,7 +1770,7 @@ function initWelcome(){$('#w-ico').innerHTML=ico('tire',2.2);$('#w-lock-ico').in
   $('#ch-ll').onclick=()=>{if(location.hash==='#elegir')history.replaceState(null,'',location.pathname+location.search);hideWelcome()};
   $('#ch-cb').onclick=goComb;$('#ch-lock').onclick=lockApp;
   addEventListener('hashchange',()=>{if(location.hash==='#elegir'&&ss.get('llantas-ok')==='1'&&pinHash())showChoose()});
-  if(ss.get('llantas-ok')==='1'&&pinHash()){if(!EMBED&&location.hash==='#elegir')showChoose();else hideWelcome()}else{showWelcome();if(EMBED)pinOpen()}}
+  hideWelcome()}}
 initWelcome();
 /* ---------- Configuración ---------- */
 const gemKey=()=>ls.get('llantas-gemini')||'';
