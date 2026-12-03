@@ -343,6 +343,23 @@ export interface CheckList {
   source?: 'ARENOSA' | 'GALAPA';
 }
 
+export interface NovedadCheckList {
+  id: string;
+  fechaHora: string;       // FECHA Y HORA
+  fechaIso: string;        // YYYY-MM-DD para filtros
+  placa: string;           // PLACA
+  cd: string;              // CD (ej. AV74-LA ARENOSA)
+  transportadora: string;  // TRANSPORTADORA
+  conductor: string;       // CONDUCTOR
+  tipo: string;            // TIPO (Inicio de Ruta / Final de Ruta)
+  categoria: string;       // CATEGORÍA (MEC, LLA, SEG, VIS, TEC, EQU, LUZ, CAR, CARRET, DOC, ORD, COMENTARIO...)
+  critico: boolean;        // CRÍTICO ("CRÍTICO" -> true)
+  pregunta: string;        // PREGUNTA
+  respuesta: string;       // RESPUESTA
+  link: string;            // LINK
+  isComentario: boolean;   // Si es categoría comentario o respuesta simple
+}
+
 export interface FuelPerformance {
   cd: string;
   proveedor: string;

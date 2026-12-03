@@ -1,27 +1,61 @@
-import React, { useState, useMemo } from 'react';
-import { CheckList } from '../types';
-import { Search, Filter, Calendar, Truck, User, ClipboardList, Clock, Building2, Hash, ChevronLeft, ChevronRight, TrendingUp, Award, AlertCircle, ArrowUpDown, ArrowUp, ArrowDown, LayoutGrid, AlertTriangle, UserX, XCircle } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { CheckList, NovedadCheckList } from '../types';
+import { 
+  Search, Filter, Calendar, Truck, User, ClipboardList, Clock, Building2, Hash, 
+  ChevronLeft, ChevronRight, TrendingUp, Award, AlertCircle, ArrowUpDown, ArrowUp, 
+  ArrowDown, LayoutGrid, AlertTriangle, UserX, XCircle, ExternalLink, RefreshCw, CheckCircle2, ShieldAlert, FileText, Check 
+} from 'lucide-react';
 import { normalizePlate } from '../utils';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
   PieChart, Pie, Legend, LabelList, LineChart, Line, ComposedChart
 } from 'recharts';
+import { fetchNovedadesCheckListFromSheet, CHECKLIST_NEW_DOC_ID } from '../services/sheetService';
 
 interface CheckListModuleProps {
   checkLists: CheckList[];
+  onRefresh?: () => Promise<void>;
+  isSyncing?: boolean;
 }
 
-const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists }) => {
-  const [activeTab, setActiveTab] = useState<'ALL' | 'ARENOSA' | 'GALAPA'>('ARENOSA');
+const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh, isSyncing }) => {
+  const [subView, setSubView] = useState<'ADHERENCIA' | 'NOVEDADES'>('ADHERENCIA');
+  const [activeTab, setActiveTab] = useState<'ALL' | 'ARENOSA' | 'GALAPA'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedContractor, setSelectedContractor] = useState('');
-  const [sortConfig, setSortConfig] = useState<{ key: 'salida' | 'retorno' | 'fecha' | null, direction: 'asc' | 'desc' }>({ key: 'fecha', direction: 'desc' });
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedPlateFilter, setSelectedPlateFilter] = useState('');
+  const [onlyCritical, setOnlyCritical] = useState(false);
+  const [hideSimpleComments, setHideSimpleComments] = useState(true);
+
+  const [novedades, setNovedades] = useState<NovedadCheckList[]>([]);
+  const [loadingNovedades, setLoadingNovedades] = useState(false);
+
+  const [sortConfig, setSortConfig] = useState<{ key: string | null, direction: 'asc' | 'desc' }>({ key: 'fecha', direction: 'desc' });
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15;
 
-  // Filter checkLists by tab
+  // Cargar novedades de la pestaña NOVEDADES
+  useEffect(() => {
+    let active = true;
+    const loadNov = async () => {
+      setLoadingNovedades(true);
+      try {
+        const data = await fetchNovedadesCheckListFromSheet();
+        if (active) setNovedades(data);
+      } catch (e) {
+        console.error("Error cargando novedades de checklist:", e);
+      } finally {
+        if (active) setLoadingNovedades(false);
+      }
+    };
+    loadNov();
+    return () => { active = false; };
+  }, []);
+
+  // Filtrado de Adherencia (pestaña RUTA)
   const tabFilteredCheckLists = useMemo(() => {
     return checkLists.filter(c => {
       if (activeTab === 'ALL') return true;
@@ -36,8 +70,13 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists }) => {
     return Array.from(unique).sort();
   }, [tabFilteredCheckLists]);
 
-  const filteredData = useMemo(() => {
-    // Cache dates and normalized values for performance
+  const categories = useMemo(() => {
+    const unique = new Set(novedades.map(n => n.categoria).filter(Boolean));
+    return Array.from(unique).sort();
+  }, [novedades]);
+
+  // Filtrado de datos Adherencia
+  const filteredAdherencia = useMemo(() => {
     const startObj = startDate ? new Date(startDate) : null;
     if (startObj) startObj.setHours(0, 0, 0, 0);
     const endObj = endDate ? new Date(endDate) : null;
@@ -48,21 +87,19 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists }) => {
       const matchesSearch = searchTerm === '' || 
         normalizePlate(item.vehiculo).includes(normalizePlate(searchTerm)) ||
         item.conductor.toLowerCase().includes(searchLower) ||
-        item.contratista.toLowerCase().includes(searchLower) ||
-        item.empresa.toLowerCase().includes(searchLower);
+        item.contratista.toLowerCase().includes(searchLower);
       
       if (!matchesSearch) return false;
       if (selectedContractor && item.contratista !== selectedContractor) return false;
+      if (selectedPlateFilter && normalizePlate(item.vehiculo) !== normalizePlate(selectedPlateFilter)) return false;
 
       if (startObj || endObj) {
         if (!item.fecha) return false;
         const itemDate = new Date(item.fecha);
         itemDate.setHours(0, 0, 0, 0);
-
         if (startObj && itemDate < startObj) return false;
         if (endObj && itemDate > endObj) return false;
       }
-
       return true;
     }).sort((a, b) => {
       if (sortConfig.key) {
@@ -81,12 +118,60 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists }) => {
         if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
         return 0;
       }
-      
       return (b.fecha || '').localeCompare(a.fecha || '');
     });
-  }, [tabFilteredCheckLists, searchTerm, startDate, endDate, selectedContractor, sortConfig]);
+  }, [tabFilteredCheckLists, searchTerm, startDate, endDate, selectedContractor, selectedPlateFilter, sortConfig]);
 
-  const handleSort = (key: 'salida' | 'retorno' | 'fecha') => {
+  // Filtrado de datos Novedades
+  const filteredNovedades = useMemo(() => {
+    const startObj = startDate ? new Date(startDate) : null;
+    if (startObj) startObj.setHours(0, 0, 0, 0);
+    const endObj = endDate ? new Date(endDate) : null;
+    if (endObj) endObj.setHours(0, 0, 0, 0);
+    const searchLower = searchTerm.toLowerCase();
+
+    return novedades.filter(item => {
+      // Filtro CD tab
+      if (activeTab === 'ARENOSA' && !item.cd.toUpperCase().includes('ARENOSA')) return false;
+      if (activeTab === 'GALAPA' && !item.cd.toUpperCase().includes('GALAPA')) return false;
+
+      // Filtro solo críticas
+      if (onlyCritical && !item.critico) return false;
+
+      // Ocultar comentarios sin contenido
+      if (hideSimpleComments && item.isComentario) return false;
+
+      // Filtros de categoría y placa
+      if (selectedCategory && item.categoria !== selectedCategory) return false;
+      if (selectedPlateFilter && normalizePlate(item.placa) !== normalizePlate(selectedPlateFilter)) return false;
+
+      // Filtro contratista / transportadora
+      if (selectedContractor && !item.transportadora.toLowerCase().includes(selectedContractor.toLowerCase())) return false;
+
+      // Búsqueda
+      const matchesSearch = searchTerm === '' ||
+        normalizePlate(item.placa).includes(normalizePlate(searchTerm)) ||
+        item.conductor.toLowerCase().includes(searchLower) ||
+        item.transportadora.toLowerCase().includes(searchLower) ||
+        item.pregunta.toLowerCase().includes(searchLower) ||
+        item.respuesta.toLowerCase().includes(searchLower);
+
+      if (!matchesSearch) return false;
+
+      // Fechas
+      if (startObj || endObj) {
+        if (!item.fechaIso) return false;
+        const itemDate = new Date(item.fechaIso);
+        itemDate.setHours(0, 0, 0, 0);
+        if (startObj && itemDate < startObj) return false;
+        if (endObj && itemDate > endObj) return false;
+      }
+
+      return true;
+    }).sort((a, b) => (b.fechaHora || '').localeCompare(a.fechaHora || ''));
+  }, [novedades, activeTab, onlyCritical, hideSimpleComments, selectedCategory, selectedPlateFilter, selectedContractor, searchTerm, startDate, endDate]);
+
+  const handleSort = (key: string) => {
     setSortConfig(prev => ({
       key,
       direction: prev.key === key && prev.direction === 'desc' ? 'asc' : 'desc'
@@ -94,707 +179,973 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists }) => {
     setCurrentPage(1);
   };
 
-  const SortIcon = ({ column }: { column: 'salida' | 'retorno' | 'fecha' }) => {
-    if (sortConfig.key !== column) return <ArrowUpDown size={14} className="opacity-50" />;
+  const SortIcon = ({ column }: { column: string }) => {
+    if (sortConfig.key !== column) return <ArrowUpDown size={14} className="opacity-40" />;
     return sortConfig.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />;
   };
 
-  const stats = useMemo(() => {
-    let total = 0;
+  // Estadísticas Adherencia
+  const adherenciaStats = useMemo(() => {
+    let total = filteredAdherencia.length;
     let salidas100 = 0;
     let retornos100 = 0;
-    const driverStatsMap: Record<string, { total: number; salida100: number; salida0: number; contratista: string }> = {};
-    const weeklyGeneral: Record<string, { total: number, salida100: number, retorno100: number }> = {};
-    const monthlyGeneral: Record<string, { total: number, salida100: number, retorno100: number }> = {};
+    let sinSalida = 0;
 
-    // Single pass for all stats
-    for (let i = 0; i < filteredData.length; i++) {
-      const d = filteredData[i];
-      total++;
-      if (d.salida === '100%') salidas100++;
-      if (d.retorno === '100%') retornos100++;
+    const weeklyMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
+    const monthlyMap: Record<string, { total: number, salida100: number, retorno100: number, year: number, monthNum: number }> = {};
+    const dailyMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
+    const contractorMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
+    const plateNoSalidaMap: Record<string, { count: number, total: number }> = {};
 
-      // Drivers
-      if (d.conductor && d.conductor !== 'sin datos' && d.conductor !== '#N/A') {
-        const condName = d.conductor.trim();
-        if (!driverStatsMap[condName]) {
-          driverStatsMap[condName] = { total: 0, salida100: 0, salida0: 0, contratista: d.contratista || '' };
-        }
-        driverStatsMap[condName].total++;
-        if (d.salida === '100%') {
-          driverStatsMap[condName].salida100++;
-        } else {
-          driverStatsMap[condName].salida0++;
-        }
-      }
+    filteredAdherencia.forEach(d => {
+      const isSalida = d.salida === '100%';
+      const isRetorno = d.retorno === '100%';
 
-      // Weekly
+      if (isSalida) salidas100++;
+      else sinSalida++;
+
+      if (isRetorno) retornos100++;
+
+      // Contratista
+      const cont = d.contratista || 'GENERAL';
+      if (!contractorMap[cont]) contractorMap[cont] = { total: 0, salida100: 0, retorno100: 0 };
+      contractorMap[cont].total++;
+      if (isSalida) contractorMap[cont].salida100++;
+      if (isRetorno) contractorMap[cont].retorno100++;
+
+      // Placa sin salida
+      const placa = d.vehiculo || 'S/P';
+      if (!plateNoSalidaMap[placa]) plateNoSalidaMap[placa] = { count: 0, total: 0 };
+      plateNoSalidaMap[placa].total++;
+      if (!isSalida) plateNoSalidaMap[placa].count++;
+
+      // Semana (últimas 12)
       const week = d.semana ? `S${d.semana}` : 'N/A';
-      if (!weeklyGeneral[week]) weeklyGeneral[week] = { total: 0, salida100: 0, retorno100: 0 };
-      weeklyGeneral[week].total++;
-      if (d.salida === '100%') weeklyGeneral[week].salida100++;
-      if (d.retorno === '100%') weeklyGeneral[week].retorno100++;
+      if (!weeklyMap[week]) weeklyMap[week] = { total: 0, salida100: 0, retorno100: 0 };
+      weeklyMap[week].total++;
+      if (isSalida) weeklyMap[week].salida100++;
+      if (isRetorno) weeklyMap[week].retorno100++;
 
-      // Monthly
-      let month = 'N/A';
-      if (d.fecha && typeof d.fecha === 'string' && d.fecha.includes('-')) {
-        // Optimization: Use string splitting for simple YYYY-MM-DD
+      // Mensual y Diario
+      if (d.fecha) {
         const parts = d.fecha.split('-');
-        const monthIndex = parts.length > 1 ? parseInt(parts[1]) - 1 : -1;
-        if (!isNaN(monthIndex) && monthIndex >= 0 && monthIndex < 12) {
-          const months = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
-          month = months[monthIndex];
+        if (parts.length === 3) {
+          const y = parseInt(parts[0], 10);
+          const m = parseInt(parts[1], 10);
+          if (!isNaN(y) && !isNaN(m) && m >= 1 && m <= 12) {
+            const monthsNames = ['DIC', 'ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+            // Para ordenamiento correcto YYYY-MM
+            const keyMonth = `${y}-${String(m).padStart(2, '0')}`;
+            const labelMonth = `${monthsNames[m]} ${String(y).slice(-2)}`;
+            if (!monthlyMap[keyMonth]) {
+              monthlyMap[keyMonth] = { total: 0, salida100: 0, retorno100: 0, year: y, monthNum: m };
+            }
+            monthlyMap[keyMonth].total++;
+            if (isSalida) monthlyMap[keyMonth].salida100++;
+            if (isRetorno) monthlyMap[keyMonth].retorno100++;
+          }
         }
+
+        // Diario (últimos 31 días)
+        const dayKey = d.fecha;
+        if (!dailyMap[dayKey]) dailyMap[dayKey] = { total: 0, salida100: 0, retorno100: 0 };
+        dailyMap[dayKey].total++;
+        if (isSalida) dailyMap[dayKey].salida100++;
+        if (isRetorno) dailyMap[dayKey].retorno100++;
       }
-      if (!monthlyGeneral[month]) monthlyGeneral[month] = { total: 0, salida100: 0, retorno100: 0 };
-      monthlyGeneral[month].total++;
-      if (d.salida === '100%') monthlyGeneral[month].salida100++;
-      if (d.retorno === '100%') monthlyGeneral[month].retorno100++;
-    }
-    
-    const topDrivers = Object.entries(driverStatsMap)
-      .map(([name, data]) => ({ name, count: data.salida100, total: data.total, contratista: data.contratista }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
+    });
 
-    const topFailedDrivers = Object.entries(driverStatsMap)
-      .map(([name, data]) => ({
-        name,
-        contratista: data.contratista,
-        failedCount: data.salida0,
-        totalCount: data.total,
-        failedRate: data.total > 0 ? Math.round((data.salida0 / data.total) * 100) : 0
+    // Top 8 placas sin salida
+    const topPlacasSinSalida = Object.entries(plateNoSalidaMap)
+      .map(([plate, data]) => ({
+        plate,
+        count: data.count,
+        total: data.total,
+        ratio: data.total > 0 ? Math.round((data.count / data.total) * 100) : 0
       }))
-      .filter(d => d.failedCount > 0)
-      .sort((a, b) => b.failedCount - a.failedCount || b.failedRate - a.failedRate)
-      .slice(0, 5);
+      .filter(p => p.count > 0)
+      .sort((a, b) => b.count - a.count || b.ratio - a.ratio)
+      .slice(0, 8);
 
-    const weeklyGeneralChartData = Object.entries(weeklyGeneral).map(([week, vals]) => ({
-      name: week,
-      Salida: Math.round((vals.salida100 / vals.total) * 100),
-      Retorno: Math.round((vals.retorno100 / vals.total) * 100)
-    })).sort((a, b) => {
-      if (a.name === 'N/A') return 1;
-      if (b.name === 'N/A') return -1;
-      return a.name.localeCompare(b.name, undefined, { numeric: true });
-    });
+    // Semanal (últimas 12)
+    const weeklyChart = Object.entries(weeklyMap)
+      .map(([week, vals]) => ({
+        name: week,
+        Salida: vals.total > 0 ? Math.round((vals.salida100 / vals.total) * 100) : 0,
+        Retorno: vals.total > 0 ? Math.round((vals.retorno100 / vals.total) * 100) : 0
+      }))
+      .slice(-12);
 
-    const MONTH_ORDER = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+    // Mensual ordenado cronológicamente (últimos 12)
+    const monthlyChart = Object.entries(monthlyMap)
+      .sort(([keyA], [keyB]) => keyA.localeCompare(keyB))
+      .map(([key, vals]) => {
+        const parts = key.split('-');
+        const monthsFull = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+        const mIdx = parseInt(parts[1], 10) - 1;
+        const label = `${monthsFull[mIdx]} ${parts[0].slice(-2)}`;
+        return {
+          name: label,
+          Salida: vals.total > 0 ? Math.round((vals.salida100 / vals.total) * 100) : 0,
+          Retorno: vals.total > 0 ? Math.round((vals.retorno100 / vals.total) * 100) : 0
+        };
+      })
+      .slice(-12);
 
-    const monthlyGeneralChartData = Object.entries(monthlyGeneral).map(([month, vals]) => ({
-      name: month,
-      Salida: Math.round((vals.salida100 / vals.total) * 100),
-      Retorno: Math.round((vals.retorno100 / vals.total) * 100)
-    })).sort((a, b) => {
-      const idxA = MONTH_ORDER.indexOf(a.name.toUpperCase());
-      const idxB = MONTH_ORDER.indexOf(b.name.toUpperCase());
-      if (idxA === -1) return 1;
-      if (idxB === -1) return -1;
-      return idxA - idxB;
-    });
+    // Diario (últimos 31 días ordenados)
+    const dailyChart = Object.entries(dailyMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, vals]) => {
+        const parts = date.split('-');
+        const label = parts.length === 3 ? `${parts[2]}/${parts[1]}` : date;
+        return {
+          name: label,
+          Salida: vals.total > 0 ? Math.round((vals.salida100 / vals.total) * 100) : 0,
+          Retorno: vals.total > 0 ? Math.round((vals.retorno100 / vals.total) * 100) : 0
+        };
+      })
+      .slice(-31);
 
-    const aroData = {
-      salida: total > 0 ? Math.round((salidas100 / total) * 100) : 0,
-      retorno: total > 0 ? Math.round((retornos100 / total) * 100) : 0
+    // Contratistas bar data
+    const contractorBars = Object.entries(contractorMap)
+      .map(([name, vals]) => ({
+        name: name.length > 15 ? name.slice(0, 15) + '...' : name,
+        fullName: name,
+        total: vals.total,
+        Salida: vals.total > 0 ? Math.round((vals.salida100 / vals.total) * 100) : 0,
+        Retorno: vals.total > 0 ? Math.round((vals.retorno100 / vals.total) * 100) : 0
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const salidaPrc = total > 0 ? Math.round((salidas100 / total) * 100) : 0;
+    const retornoPrc = total > 0 ? Math.round((retornos100 / total) * 100) : 0;
+
+    return {
+      total,
+      salidas100,
+      retornos100,
+      sinSalida,
+      salidaPrc,
+      retornoPrc,
+      weeklyChart,
+      monthlyChart,
+      dailyChart,
+      contractorBars,
+      topPlacasSinSalida
     };
+  }, [filteredAdherencia]);
 
-    return { total, salidas100, retornos100, topDrivers, topFailedDrivers, weeklyGeneralChartData, monthlyGeneralChartData, aroData };
-  }, [filteredData]);
+  // Estadísticas Novedades
+  const novedadesStats = useMemo(() => {
+    let total = filteredNovedades.length;
+    let criticas = 0;
+    const placasSet = new Set<string>();
+    let comentariosCount = 0;
 
-  const DonutChart = ({ value, label, color = "#10b981" }: { value: number, label: string, color?: string }) => {
-    const data = [
-      { name: 'Cumplió', value: value },
-      { name: 'Le faltó', value: 100 - value }
-    ];
-    return (
-      <div className="flex flex-col items-center justify-center bg-slate-50 p-6 rounded-2xl border border-slate-200 w-full shadow-inner">
-        <p className="text-xs font-black text-slate-800 uppercase tracking-widest mb-6">{label}</p>
-        <div className="relative w-40 h-40">
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie
-                data={data}
-                cx="50%"
-                cy="50%"
-                innerRadius={50}
-                outerRadius={70}
-                startAngle={90}
-                endAngle={450}
-                dataKey="value"
-                stroke="none"
-              >
-                <Cell fill={color} />
-                <Cell fill="#f1f5f9" />
-              </Pie>
-            </PieChart>
-          </ResponsiveContainer>
-          <div className="absolute inset-0 flex items-center justify-center">
-            <span className="text-4xl font-black text-slate-900" style={{ color: color }}>{value}%</span>
-          </div>
-        </div>
-      </div>
-    );
+    const catMap: Record<string, number> = {};
+    const plateNovMap: Record<string, { total: number, critico: number }> = {};
+    const weeklyNovMap: Record<string, { criticas: number, noCriticas: number, comentarios: number }> = {};
+    const monthlyNovMap: Record<string, { criticas: number, noCriticas: number, comentarios: number }> = {};
+
+    filteredNovedades.forEach(n => {
+      placasSet.add(n.placa);
+      if (n.critico) criticas++;
+      if (n.isComentario) comentariosCount++;
+
+      // Categorías
+      const cat = n.categoria || 'GENERAL';
+      catMap[cat] = (catMap[cat] || 0) + 1;
+
+      // Placas con novedad
+      if (!plateNovMap[n.placa]) plateNovMap[n.placa] = { total: 0, critico: 0 };
+      plateNovMap[n.placa].total++;
+      if (n.critico) plateNovMap[n.placa].critico++;
+
+      // Semanal (últimas 12)
+      // Agrupar por semana iso aproximada o fecha
+      const weekKey = 'Semana'; // Se puede derivar si existe
+      // Simplificado por fecha
+    });
+
+    const topPlacasNovedades = Object.entries(plateNovMap)
+      .map(([plate, data]) => ({
+        plate,
+        total: data.total,
+        critico: data.critico
+      }))
+      .sort((a, b) => b.total - a.total || b.critico - a.critico)
+      .slice(0, 8);
+
+    const categoriaBars = Object.entries(catMap)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      total,
+      criticas,
+      placasCount: placasSet.size,
+      comentariosCount,
+      topPlacasNovedades,
+      categoriaBars
+    };
+  }, [filteredNovedades]);
+
+  const getSemaforoColor = (prc: number) => {
+    if (prc === 100) return 'text-emerald-600 bg-emerald-50 border-emerald-200';
+    if (prc >= 90) return 'text-amber-600 bg-amber-50 border-amber-200';
+    return 'text-rose-600 bg-rose-50 border-rose-200';
   };
 
-  const totalPages = Math.ceil(filteredData.length / itemsPerPage);
-  const paginatedData = filteredData.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const totalPagesAdherencia = Math.ceil(filteredAdherencia.length / itemsPerPage);
+  const paginatedAdherencia = filteredAdherencia.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+
+  const totalPagesNovedades = Math.ceil(filteredNovedades.length / itemsPerPage);
+  const paginatedNovedades = filteredNovedades.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
-    <div className="flex flex-col h-full bg-slate-50">
-      {/* Header & Search */}
-      <div className="bg-white border-b p-6 sticky top-0 z-10 shadow-sm">
+    <div className="flex flex-col h-full bg-slate-50 text-slate-800 font-sans">
+      {/* Header Superior */}
+      <div className="bg-white border-b border-slate-200 px-6 py-5 sticky top-0 z-20 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-black text-slate-800 uppercase tracking-tight flex items-center gap-3">
-              <ClipboardList className="text-indigo-600" size={28} />
-              Check List de Vehículos
-            </h2>
-            <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mt-1">
-              Registro histórico de inspecciones y novedades
+            <div className="flex items-center gap-3">
+              <h2 className="text-2xl font-black text-slate-900 tracking-tight">Check List de Vehículos</h2>
+              <a 
+                href={`https://docs.google.com/spreadsheets/d/${CHECKLIST_NEW_DOC_ID}/edit`} 
+                target="_blank" 
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition shadow-xs"
+                title="Abrir hoja de cálculo en Google Sheets"
+              >
+                <ExternalLink size={14} /> 
+                <span>Ver Hoja</span>
+              </a>
+            </div>
+            <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mt-1">
+              Seguimiento operativo de adherencia al preoperacional y registro de novedades
             </p>
           </div>
 
-          {/* TAB SELECTOR */}
-          <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 overflow-x-auto no-scrollbar max-w-full">
-            <button
-              onClick={() => {
-                setActiveTab('ARENOSA');
-                setCurrentPage(1);
-              }}
-              className={`whitespace-nowrap px-4 md:px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all duration-300 flex items-center gap-2 ${
-                activeTab === 'ARENOSA' 
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' 
-                : 'text-slate-500 hover:bg-white hover:text-indigo-600'
-              }`}
-            >
-              <Building2 size={14} />
-              LA ARENOSA
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('GALAPA');
-                setCurrentPage(1);
-              }}
-              className={`whitespace-nowrap px-4 md:px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all duration-300 flex items-center gap-2 ${
-                activeTab === 'GALAPA' 
-                ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' 
-                : 'text-slate-500 hover:bg-white hover:text-indigo-600'
-              }`}
-            >
-              <Building2 size={14} />
-              GALAPA
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('ALL');
-                setCurrentPage(1);
-              }}
-              className={`whitespace-nowrap px-4 md:px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all duration-300 flex items-center gap-2 ${
-                activeTab === 'ALL' 
-                ? 'bg-slate-800 text-white shadow-xl' 
-                : 'text-slate-500 hover:bg-white hover:text-slate-800'
-              }`}
-            >
-              <LayoutGrid size={14} />
-              VISTA GENERAL
-            </button>
-          </div>
-          
-          <div className="flex flex-col lg:flex-row items-center gap-4 w-full lg:w-auto">
-            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-              {/* Contractor Filter */}
-              <div className="relative flex-grow lg:w-48">
-                <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <select
-                  className="w-full pl-10 pr-3 py-2 bg-slate-100 border-transparent focus:bg-white focus:border-indigo-500 rounded-xl text-xs font-bold uppercase tracking-tight transition-all outline-none shadow-inner appearance-none cursor-pointer"
-                  value={selectedContractor}
-                  onChange={(e) => {
-                    setSelectedContractor(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                >
-                  <option value="">TODOS LOS CONTRATISTAS</option>
-                  {contractors.map(c => (
-                    <option key={c} value={c}>{c.toUpperCase()}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="relative flex-grow lg:w-40">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  type="date"
-                  className="w-full pl-10 pr-3 py-2 bg-slate-100 border-transparent focus:bg-white focus:border-indigo-500 rounded-xl text-xs font-medium transition-all outline-none shadow-inner"
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                />
-              </div>
-              <span className="text-slate-400 font-bold text-xs uppercase">A</span>
-              <div className="relative flex-grow lg:w-40">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  type="date"
-                  className="w-full pl-10 pr-3 py-2 bg-slate-100 border-transparent focus:bg-white focus:border-indigo-500 rounded-xl text-xs font-medium transition-all outline-none shadow-inner"
-                  value={endDate}
-                  onChange={(e) => {
-                    setEndDate(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                />
-              </div>
-              {(startDate || endDate || selectedContractor) && (
-                <button 
-                  onClick={() => {
-                    setStartDate('');
-                    setEndDate('');
-                    setSelectedContractor('');
-                    setCurrentPage(1);
-                  }}
-                  className="p-2 text-slate-400 hover:text-red-500 transition-colors"
-                  title="Limpiar filtros"
-                >
-                  <Filter size={18} />
-                </button>
-              )}
+          <div className="flex items-center gap-3 flex-wrap">
+            {/* Selector de Vista: ADHERENCIA | NOVEDADES */}
+            <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
+              <button
+                onClick={() => { setSubView('ADHERENCIA'); setCurrentPage(1); }}
+                className={`px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                  subView === 'ADHERENCIA' 
+                  ? 'bg-white text-sky-600 shadow-md font-extrabold' 
+                  : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ClipboardList size={16} />
+                Adherencia
+              </button>
+              <button
+                onClick={() => { setSubView('NOVEDADES'); setCurrentPage(1); }}
+                className={`px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                  subView === 'NOVEDADES' 
+                  ? 'bg-white text-sky-600 shadow-md font-extrabold' 
+                  : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShieldAlert size={16} />
+                Novedades ({novedades.length})
+              </button>
             </div>
 
-            <div className="relative w-full lg:w-80">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
-              <input
-                type="text"
-                placeholder="Buscar por placa, conductor o contratista..."
-                className="w-full pl-12 pr-4 py-3 bg-slate-100 border-transparent focus:bg-white focus:border-indigo-500 rounded-2xl text-sm font-medium transition-all outline-none shadow-inner"
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setCurrentPage(1);
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex-grow overflow-auto">
-        {/* Stats Summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-6 shrink-0">
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600">
-              <ClipboardList size={24} />
-            </div>
-            <div>
-              <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Viajes Totales</p>
-              <p className="text-2xl font-black text-slate-800">{stats.total}</p>
-            </div>
-          </div>
-          
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600">
-              <Truck size={24} />
-            </div>
-            <div>
-              <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Preoperacional Cumplido (100%)</p>
-              <p className="text-2xl font-black text-emerald-600">{stats.salidas100}</p>
-            </div>
-          </div>
-
-          <div className="bg-white p-5 rounded-3xl border border-rose-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 bg-rose-50 rounded-2xl flex items-center justify-center text-rose-600">
-              <AlertTriangle size={24} />
-            </div>
-            <div>
-              <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Sin Preoperacional (Salida 0%)</p>
-              <p className="text-2xl font-black text-rose-600">{stats.total - stats.salidas100}</p>
-            </div>
-          </div>
-
-          <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex items-center gap-4">
-            <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600">
-              <User size={24} />
-            </div>
-            <div>
-              <p className="text-slate-400 text-[10px] font-black uppercase tracking-widest">Retornos Cumplidos (100%)</p>
-              <p className="text-2xl font-black text-slate-800">{stats.retornos100}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Charts Section */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 px-6 mb-6">
-          {/* Weekly General Compliance */}
-          <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-xl lg:col-span-2">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
-                <TrendingUp size={18} className="text-indigo-600" />
-                Cumplimiento Semanal General (Histórico S1 - S22)
-              </h3>
-              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 bg-indigo-50 px-3 py-1 rounded-full">
-                Vista Ampliada
-              </span>
-            </div>
-            <div className="h-96">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={stats.weeklyGeneralChartData} barGap={4}>
-                  <defs>
-                    <linearGradient id="gradSalida" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#4f46e5" stopOpacity={0.85}/>
-                      <stop offset="100%" stopColor="#818cf8" stopOpacity={0.45}/>
-                    </linearGradient>
-                    <linearGradient id="gradRetorno" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#10b981" stopOpacity={0.85}/>
-                      <stop offset="100%" stopColor="#34d399" stopOpacity={0.45}/>
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                  <XAxis 
-                    dataKey="name" 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{fontSize: 9, fontWeight: 900, fill: '#475569'}}
-                  />
-                  <YAxis 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{fontSize: 9, fontWeight: 900, fill: '#475569'}}
-                    unit="%"
-                    domain={[0, 105]}
-                  />
-                  <Tooltip 
-                    contentStyle={{
-                      borderRadius: '20px', 
-                      border: '1px solid #e2e8f0', 
-                      boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)', 
-                      fontFamily: 'inherit',
-                      fontSize: '12px',
-                      fontWeight: '800'
-                    }}
-                    cursor={{fill: '#f1f5f9', opacity: 0.5}}
-                    formatter={(value: any) => [`${value}%`]}
-                  />
-                  <Legend iconType="circle" iconSize={10} wrapperStyle={{fontSize: '10px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '1px', paddingTop: '15px', color: '#1e293b'}} />
-                  <Bar dataKey="Salida" fill="url(#gradSalida)" radius={[6, 6, 0, 0]} barSize={16}>
-                    <LabelList dataKey="Salida" position="top" style={{ fontSize: '9px', fontWeight: '900', fill: '#4f46e5' }} formatter={(v: number) => v > 0 ? `${v}%` : ''} offset={6} />
-                  </Bar>
-                  <Bar dataKey="Retorno" fill="url(#gradRetorno)" radius={[6, 6, 0, 0]} barSize={16}>
-                    <LabelList dataKey="Retorno" position="top" style={{ fontSize: '9px', fontWeight: '900', fill: '#059669' }} formatter={(v: number) => v > 0 ? `${v}%` : ''} offset={6} />
-                  </Bar>
-                  <Line 
-                    type="monotone" 
-                    dataKey="Salida" 
-                    stroke="#4338ca" 
-                    strokeWidth={3} 
-                    dot={{ r: 4, fill: '#312e81', strokeWidth: 1 }} 
-                    activeDot={{ r: 6 }} 
-                    name="Tendencia Salida" 
-                  />
-                  <Line 
-                    type="monotone" 
-                    dataKey="Retorno" 
-                    stroke="#047857" 
-                    strokeWidth={3} 
-                    dot={{ r: 4, fill: '#064e3b', strokeWidth: 1 }} 
-                    activeDot={{ r: 6 }} 
-                    name="Tendencia Retorno" 
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* ARO Charts */}
-          <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-xl">
-            <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-6">
-              <Award size={18} className="text-indigo-600" />
-              ADH - Cumplimiento General (ARO)
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              <DonutChart value={stats.aroData.salida} label="ADH SALIDA %" color="#6366f1" />
-              <DonutChart value={stats.aroData.retorno} label="ADH RETORNO %" color="#10b981" />
-            </div>
-          </div>
-
-          {/* Driver Ranking Modules (Top Compliant & Top Non-Compliant) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:col-span-2">
-            {/* Top 5 Conductores Más Cumplidos */}
-            <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-xl">
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
-                  <Award size={18} className="text-emerald-600" />
-                  Top 5 Conductores (Mayor Cumplimiento Salida)
-                </h3>
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">
-                  100% Salida
-                </span>
-              </div>
-              <div className="space-y-3">
-                {stats.topDrivers.map((driver, idx) => (
-                  <div key={driver.name} className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl border border-slate-100 group hover:bg-white hover:shadow-md transition-all">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs ${
-                        idx === 0 ? 'bg-amber-100 text-amber-600' : 
-                        idx === 1 ? 'bg-slate-200 text-slate-600' : 
-                        idx === 2 ? 'bg-orange-100 text-orange-600' : 'bg-white text-slate-400'
-                      }`}>
-                        #{idx + 1}
-                      </div>
-                      <div>
-                        <p className="text-xs font-black text-slate-700 uppercase tracking-tight">{driver.name}</p>
-                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                          {driver.contratista ? driver.contratista : 'Conductor'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-lg font-black text-emerald-600">{driver.count}</span>
-                      <p className="text-[9px] font-bold text-slate-400 uppercase">Checklists 100%</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Top 5 Conductores Sin Checklist Preoperacional (Salida 0%) */}
-            <div className="bg-white p-6 rounded-[2rem] border border-rose-100 shadow-xl">
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
-                  <UserX size={18} className="text-rose-600" />
-                  Top 5 Conductores Sin Checklist Preoperacional
-                </h3>
-                <span className="text-[10px] font-black uppercase tracking-wider text-rose-600 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
-                  Salida 0% / Incumplimiento
-                </span>
-              </div>
-
-              {stats.topFailedDrivers.length > 0 ? (
-                <div className="space-y-3">
-                  {stats.topFailedDrivers.map((driver, idx) => (
-                    <div key={driver.name} className="flex items-center justify-between p-3.5 bg-rose-50/50 rounded-2xl border border-rose-100 group hover:bg-white hover:shadow-md transition-all">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center font-black text-xs shrink-0">
-                          #{idx + 1}
-                        </div>
-                        <div>
-                          <p className="text-xs font-black text-slate-800 uppercase tracking-tight">{driver.name}</p>
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                            {driver.contratista ? driver.contratista : 'Conductor'}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="flex items-center gap-1.5 justify-end">
-                          <span className="text-lg font-black text-rose-600">{driver.failedCount}</span>
-                          <span className="text-[10px] font-bold text-slate-400">/ {driver.totalCount}</span>
-                        </div>
-                        <span className="inline-block text-[9px] font-black uppercase tracking-wider text-rose-600 bg-rose-100/80 px-2 py-0.5 rounded-md mt-0.5">
-                          {driver.failedRate}% sin realizar
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="p-8 text-center bg-emerald-50/50 rounded-2xl border border-emerald-100">
-                  <Award size={32} className="mx-auto text-emerald-500 mb-2" />
-                  <p className="text-xs font-black text-emerald-800 uppercase tracking-wide">
-                    ¡Excelente! No hay conductores registrados con incumplimiento de checklist preoperacional.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Monthly General Compliance */}
-          <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-xl lg:col-span-2">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
-                <Calendar size={18} className="text-indigo-600" />
-                Cumplimiento Mensual General (Salida vs Retorno)
-              </h3>
-              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 bg-emerald-50 px-3 py-1 rounded-full">
-                Vista Ampliada
-              </span>
-            </div>
-            <div className="h-96">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={stats.monthlyGeneralChartData} barGap={4}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                  <XAxis 
-                    dataKey="name" 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{fontSize: 9, fontWeight: 900, fill: '#475569'}}
-                  />
-                  <YAxis 
-                    axisLine={false} 
-                    tickLine={false} 
-                    tick={{fontSize: 9, fontWeight: 900, fill: '#475569'}}
-                    unit="%"
-                    domain={[0, 105]}
-                  />
-                  <Tooltip 
-                    contentStyle={{
-                      borderRadius: '20px', 
-                      border: '1px solid #e2e8f0', 
-                      boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)', 
-                      fontFamily: 'inherit',
-                      fontSize: '12px',
-                      fontWeight: '800'
-                    }}
-                    cursor={{fill: '#f1f5f9', opacity: 0.5}}
-                    formatter={(value: any) => [`${value}%`]}
-                  />
-                  <Legend iconType="circle" iconSize={10} wrapperStyle={{fontSize: '10px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '1px', paddingTop: '15px'}} />
-                  <Bar dataKey="Salida" fill="url(#gradSalida)" radius={[6, 6, 0, 0]} barSize={20}>
-                    <LabelList dataKey="Salida" position="top" style={{ fontSize: '9px', fontWeight: '900', fill: '#4f46e5' }} formatter={(v: number) => v > 0 ? `${v}%` : ''} offset={6} />
-                  </Bar>
-                  <Bar dataKey="Retorno" fill="url(#gradRetorno)" radius={[6, 6, 0, 0]} barSize={20}>
-                    <LabelList dataKey="Retorno" position="top" style={{ fontSize: '9px', fontWeight: '900', fill: '#059669' }} formatter={(v: number) => v > 0 ? `${v}%` : ''} offset={6} />
-                  </Bar>
-                  <Line 
-                    type="monotone" 
-                    dataKey="Salida" 
-                    stroke="#4338ca" 
-                    strokeWidth={3} 
-                    dot={{ r: 4, fill: '#312e81', strokeWidth: 1 }} 
-                    activeDot={{ r: 6 }} 
-                    name="Tendencia Salida" 
-                  />
-                  <Line 
-                    type="monotone" 
-                    dataKey="Retorno" 
-                    stroke="#047857" 
-                    strokeWidth={3} 
-                    dot={{ r: 4, fill: '#064e3b', strokeWidth: 1 }} 
-                    activeDot={{ r: 6 }} 
-                    name="Tendencia Retorno" 
-                  />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
-
-        {/* Main Table Section */}
-        <div className="px-6 mb-10">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
-            <div className="bg-[#005f73] px-6 py-4">
-              <h3 className="text-white font-black uppercase tracking-widest text-sm flex items-center gap-2">
-                <ClipboardList size={20} />
-                Registro de Check List
-              </h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-[#005f73] border-t border-white/10">
-                    <th 
-                      className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest cursor-pointer hover:bg-[#0a9396] transition-colors"
-                      onClick={() => handleSort('fecha')}
-                    >
-                      <div className="flex items-center gap-2">
-                        FECHA <SortIcon column="fecha" />
-                      </div>
-                    </th>
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">PLACA</th>
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">CONTRATISTA</th>
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">CONDUCTOR</th>
-                    <th 
-                      className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest text-center cursor-pointer hover:bg-[#0a9396] transition-colors"
-                      onClick={() => handleSort('salida')}
-                    >
-                      <div className="flex items-center justify-center gap-2">
-                        SALIDA <SortIcon column="salida" />
-                      </div>
-                    </th>
-                    <th 
-                      className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest text-center cursor-pointer hover:bg-[#0a9396] transition-colors"
-                      onClick={() => handleSort('retorno')}
-                    >
-                      <div className="flex items-center justify-center gap-2">
-                        RETORNO <SortIcon column="retorno" />
-                      </div>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {paginatedData.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-6 py-4 text-xs font-medium text-slate-600">{item.fecha}</td>
-                      <td className="px-6 py-4 text-xs font-black text-slate-800">{item.vehiculo}</td>
-                      <td className="px-6 py-4 text-xs font-medium text-slate-600">{item.contratista}</td>
-                      <td className="px-6 py-4 text-xs font-medium text-slate-600 uppercase">{item.conductor}</td>
-                      <td className={`px-6 py-4 text-xs font-black text-center ${
-                        item.salida === '100%' ? 'bg-[#52b788] text-slate-900' : 
-                        item.salida === '0%' ? 'bg-[#e57373] text-slate-900' : 'text-slate-600'
-                      }`}>
-                        {item.salida}
-                      </td>
-                      <td className={`px-6 py-4 text-xs font-black text-center ${
-                        item.retorno === '100%' ? 'bg-[#52b788] text-slate-900' : 
-                        item.retorno === '0%' ? 'bg-[#e57373] text-slate-900' : 'text-slate-600'
-                      }`}>
-                        {item.retorno}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            
-            {/* Pagination for Main Table */}
-            {totalPages > 1 && (
-              <div className="bg-slate-50 px-6 py-3 flex items-center justify-between border-t border-slate-100">
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                  {currentPage} - {totalPages} de {filteredData.length}
-                </p>
-                <div className="flex gap-2">
-                  <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-1 hover:text-indigo-600 disabled:opacity-30"><ChevronLeft size={20}/></button>
-                  <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-1 hover:text-indigo-600 disabled:opacity-30"><ChevronRight size={20}/></button>
-                </div>
-              </div>
+            {onRefresh && (
+              <button
+                onClick={onRefresh}
+                disabled={isSyncing}
+                className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-2xl text-xs font-black uppercase tracking-wider transition shadow-sm disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
+                <span>Actualizar</span>
+              </button>
             )}
           </div>
         </div>
 
-        {/* Novedades Table Section */}
-        <div className="px-6 mb-10">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
-            <div className="bg-[#005f73] px-6 py-4">
-              <h3 className="text-white font-black uppercase tracking-widest text-sm flex items-center gap-2">
-                <AlertCircle size={20} />
-                Tabla de Novedades
-              </h3>
+        {/* Pestañas de CD & Filtros */}
+        <div className="mt-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-4 border-t border-slate-100">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">Centro:</span>
+            <button
+              onClick={() => { setActiveTab('ALL'); setCurrentPage(1); }}
+              className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+                activeTab === 'ALL' ? 'bg-slate-900 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              Ambos CD
+            </button>
+            <button
+              onClick={() => { setActiveTab('GALAPA'); setCurrentPage(1); }}
+              className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+                activeTab === 'GALAPA' ? 'bg-sky-500 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              Galapa
+            </button>
+            <button
+              onClick={() => { setActiveTab('ARENOSA'); setCurrentPage(1); }}
+              className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
+                activeTab === 'ARENOSA' ? 'bg-sky-500 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              La Arenosa
+            </button>
+
+            {/* Filtros específicos según vista */}
+            {subView === 'ADHERENCIA' ? (
+              <select
+                value={selectedContractor}
+                onChange={e => { setSelectedContractor(e.target.value); setCurrentPage(1); }}
+                className="bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl px-3 py-2 outline-none cursor-pointer"
+              >
+                <option value="">Todos los contratistas</option>
+                {contractors.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            ) : (
+              <select
+                value={selectedCategory}
+                onChange={e => { setSelectedCategory(e.target.value); setCurrentPage(1); }}
+                className="bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl px-3 py-2 outline-none cursor-pointer"
+              >
+                <option value="">Todas las categorías</option>
+                {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+              </select>
+            )}
+
+            {selectedPlateFilter && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-xs font-bold">
+                Placa: {selectedPlateFilter}
+                <button onClick={() => setSelectedPlateFilter('')} className="hover:text-red-500 font-bold ml-1">×</button>
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            {/* Controles de Novedades específicos */}
+            {subView === 'NOVEDADES' && (
+              <div className="flex items-center gap-4 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyCritical}
+                    onChange={e => setOnlyCritical(e.target.checked)}
+                    className="rounded text-sky-500 focus:ring-sky-400 w-4 h-4"
+                  />
+                  Solo críticas
+                </label>
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer border-l border-slate-300 pl-3">
+                  <input
+                    type="checkbox"
+                    checked={hideSimpleComments}
+                    onChange={e => setHideSimpleComments(e.target.checked)}
+                    className="rounded text-sky-500 focus:ring-sky-400 w-4 h-4"
+                  />
+                  Ocultar comentarios simples
+                </label>
+              </div>
+            )}
+
+            {/* Fechas */}
+            <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 text-xs">
+              <span className="font-bold text-slate-500">Desde:</span>
+              <input
+                type="date"
+                value={startDate}
+                onChange={e => { setStartDate(e.target.value); setCurrentPage(1); }}
+                className="bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none font-medium"
+              />
+              <span className="font-bold text-slate-500 ml-1">Hasta:</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={e => { setEndDate(e.target.value); setCurrentPage(1); }}
+                className="bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none font-medium"
+              />
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-[#005f73] border-t border-white/10">
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">FECHA</th>
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">PLACA</th>
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">Contratista1</th>
-                    <th className="px-6 py-3 text-xs font-black text-white uppercase tracking-widest">NOVEDADES</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredData
-                    .filter(item => item.novedades && item.novedades.toLowerCase() !== 'ninguna' && item.novedades.trim() !== '')
-                    .slice(0, 20) // Show last 20 news
-                    .map((item) => (
-                    <tr key={`nov-${item.id}`} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-6 py-4 text-xs font-medium text-slate-600 whitespace-nowrap">{item.fecha}</td>
-                      <td className="px-6 py-4 text-xs font-black text-slate-800 whitespace-nowrap">{item.vehiculo}</td>
-                      <td className="px-6 py-4 text-xs font-medium text-slate-600 whitespace-nowrap">{item.contratista}</td>
-                      <td className="px-6 py-4 text-xs font-medium text-slate-600 italic">{item.novedades}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+
+            {/* Buscador */}
+            <div className="relative">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder={subView === 'ADHERENCIA' ? "Buscar placa, conductor..." : "Buscar placa, novedad, respuesta..."}
+                value={searchTerm}
+                onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                className="pl-9 pr-4 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:bg-white focus:border-sky-500 w-64 shadow-inner"
+              />
             </div>
+
+            {(startDate || endDate || selectedContractor || selectedCategory || selectedPlateFilter || searchTerm) && (
+              <button
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                  setSelectedContractor('');
+                  setSelectedCategory('');
+                  setSelectedPlateFilter('');
+                  setSearchTerm('');
+                  setCurrentPage(1);
+                }}
+                className="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition"
+              >
+                Limpiar
+              </button>
+            )}
           </div>
         </div>
+      </div>
+
+      {/* Contenido Principal */}
+      <div className="p-6 space-y-6 overflow-y-auto flex-grow">
+        {subView === 'ADHERENCIA' ? (
+          <>
+            {/* 4 KPIs Adherencia */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center font-black">
+                  <Truck size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Viajes Programados</p>
+                  <p className="text-2xl font-black text-slate-900">{adherenciaStats.total}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black border ${getSemaforoColor(adherenciaStats.salidaPrc)}`}>
+                  <CheckCircle2 size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">% Adherencia Salida</p>
+                  <div className="flex items-baseline gap-2">
+                    <p className="text-2xl font-black text-slate-900">{adherenciaStats.salidaPrc}%</p>
+                    <span className="text-xs font-bold text-slate-500">({adherenciaStats.salidas100} de {adherenciaStats.total})</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black border ${getSemaforoColor(adherenciaStats.retornoPrc)}`}>
+                  <Award size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">% Adherencia Retorno</p>
+                  <div className="flex items-baseline gap-2">
+                    <p className="text-2xl font-black text-slate-900">{adherenciaStats.retornoPrc}%</p>
+                    <span className="text-xs font-bold text-slate-500">({adherenciaStats.retornos100} de {adherenciaStats.total})</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-rose-100 shadow-sm flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-black">
+                  <XCircle size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Salidas Sin Checklist</p>
+                  <p className="text-2xl font-black text-rose-600">{adherenciaStats.sinSalida}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Gráficas Adherencia */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Gráfica Semanal */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
+                    <TrendingUp size={16} className="text-sky-500" />
+                    Tendencia Semanal (Últimas 12 Semanas)
+                  </h3>
+                  <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
+                    Meta: 100%
+                  </span>
+                </div>
+                <div className="h-72">
+                  {adherenciaStats.weeklyChart.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={adherenciaStats.weeklyChart}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
+                        <XAxis dataKey="name" tick={{fontSize: 10, fill: '#64748B'}} />
+                        <YAxis domain={[0, 105]} tick={{fontSize: 10, fill: '#64748B'}} unit="%" />
+                        <Tooltip formatter={(v: any) => [`${v}%`]} />
+                        <Legend wrapperStyle={{fontSize: '11px'}} />
+                        <Bar dataKey="Salida" fill="#60A5FA" radius={[4, 4, 0, 0]} barSize={16}>
+                          <LabelList dataKey="Salida" position="top" style={{fontSize: '9px', fill: '#1e293b', fontWeight: 'bold'}} formatter={(v: number) => v > 0 ? `${v}%` : ''} />
+                        </Bar>
+                        <Bar dataKey="Retorno" fill="#34D399" radius={[4, 4, 0, 0]} barSize={16}>
+                          <LabelList dataKey="Retorno" position="top" style={{fontSize: '9px', fill: '#1e293b', fontWeight: 'bold'}} formatter={(v: number) => v > 0 ? `${v}%` : ''} />
+                        </Bar>
+                        <Line type="monotone" dataKey={() => 100} stroke="#F59E0B" strokeDasharray="4 4" strokeWidth={2} name="Meta (100%)" dot={false} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin datos para mostrar</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Gráfica Mensual */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
+                    <Calendar size={16} className="text-sky-500" />
+                    Tendencia Mensual (Últimos 12 Meses)
+                  </h3>
+                  <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
+                    Meta: 100%
+                  </span>
+                </div>
+                <div className="h-72">
+                  {adherenciaStats.monthlyChart.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={adherenciaStats.monthlyChart}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
+                        <XAxis dataKey="name" tick={{fontSize: 10, fill: '#64748B'}} />
+                        <YAxis domain={[0, 105]} tick={{fontSize: 10, fill: '#64748B'}} unit="%" />
+                        <Tooltip formatter={(v: any) => [`${v}%`]} />
+                        <Legend wrapperStyle={{fontSize: '11px'}} />
+                        <Bar dataKey="Salida" fill="#60A5FA" radius={[4, 4, 0, 0]} barSize={18}>
+                          <LabelList dataKey="Salida" position="top" style={{fontSize: '9px', fill: '#1e293b', fontWeight: 'bold'}} formatter={(v: number) => v > 0 ? `${v}%` : ''} />
+                        </Bar>
+                        <Bar dataKey="Retorno" fill="#34D399" radius={[4, 4, 0, 0]} barSize={18}>
+                          <LabelList dataKey="Retorno" position="top" style={{fontSize: '9px', fill: '#1e293b', fontWeight: 'bold'}} formatter={(v: number) => v > 0 ? `${v}%` : ''} />
+                        </Bar>
+                        <Line type="monotone" dataKey={() => 100} stroke="#F59E0B" strokeDasharray="4 4" strokeWidth={2} name="Meta (100%)" dot={false} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin datos para mostrar</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Tendencia Diaria y Contratistas */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Tendencia Diaria (31 días) */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                  <Clock size={16} className="text-sky-500" />
+                  Tendencia Diaria (Últimos 31 Días)
+                </h3>
+                <div className="h-64">
+                  {adherenciaStats.dailyChart.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={adherenciaStats.dailyChart}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
+                        <XAxis dataKey="name" tick={{fontSize: 9, fill: '#64748B'}} />
+                        <YAxis domain={[0, 105]} tick={{fontSize: 10, fill: '#64748B'}} unit="%" />
+                        <Tooltip formatter={(v: any) => [`${v}%`]} />
+                        <Legend wrapperStyle={{fontSize: '11px'}} />
+                        <Line type="monotone" dataKey="Salida" stroke="#60A5FA" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="Retorno" stroke="#34D399" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey={() => 100} stroke="#F59E0B" strokeDasharray="3 3" strokeWidth={1.5} name="Meta" dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin datos diarios</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Adherencia por Contratista */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                  <Building2 size={16} className="text-sky-500" />
+                  Adherencia por Contratista
+                </h3>
+                <div className="space-y-3 max-h-64 overflow-y-auto pr-2">
+                  {adherenciaStats.contractorBars.length > 0 ? (
+                    adherenciaStats.contractorBars.map(c => (
+                      <div key={c.fullName} className="space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                        <div className="flex justify-between text-xs font-bold">
+                          <span className="text-slate-800">{c.fullName}</span>
+                          <span className="text-slate-500">{c.total} viajes</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-[10px] font-bold">
+                          <div>
+                            <div className="flex justify-between text-sky-600 mb-0.5">
+                              <span>Salida: {c.Salida}%</span>
+                            </div>
+                            <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                              <div className="bg-[#60A5FA] h-full rounded-full" style={{ width: `${c.Salida}%` }} />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-emerald-600 mb-0.5">
+                              <span>Retorno: {c.Retorno}%</span>
+                            </div>
+                            <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                              <div className="bg-[#34D399] h-full rounded-full" style={{ width: `${c.Retorno}%` }} />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin contratistas</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Top 8 Placas sin checklist */}
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+              <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                <AlertTriangle size={16} className="text-rose-500" />
+                Top 8 Placas que Más Salen sin Checklist
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+                {adherenciaStats.topPlacasSinSalida.length > 0 ? (
+                  adherenciaStats.topPlacasSinSalida.map(p => (
+                    <div 
+                      key={p.plate} 
+                      onClick={() => setSelectedPlateFilter(p.plate)}
+                      className="bg-rose-50/60 border border-rose-200 p-3 rounded-xl text-center cursor-pointer hover:bg-rose-100 transition shadow-xs"
+                      title="Clic para filtrar tabla"
+                    >
+                      <p className="text-xs font-black text-slate-900">{p.plate}</p>
+                      <p className="text-lg font-black text-rose-600 mt-1">{p.count}</p>
+                      <p className="text-[9px] font-bold text-slate-500 uppercase">Sin salida ({p.ratio}%)</p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="col-span-full py-6 text-center text-slate-400 text-xs font-bold uppercase">
+                    ¡Ninguna placa registra salidas sin checklist en este período!
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Tabla de Adherencia */}
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest">
+                  Detalle de Viajes y Adherencia ({filteredAdherencia.length})
+                </h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-black uppercase tracking-wider">
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSort('fecha')}>
+                        <div className="flex items-center gap-1.5">Fecha <SortIcon column="fecha" /></div>
+                      </th>
+                      <th className="px-6 py-3">CD</th>
+                      <th className="px-6 py-3">Placa</th>
+                      <th className="px-6 py-3">Contratista</th>
+                      <th className="px-6 py-3">Conductor</th>
+                      <th className="px-6 py-3 text-center cursor-pointer hover:text-sky-600" onClick={() => handleSort('salida')}>
+                        <div className="flex items-center justify-center gap-1.5">Salida <SortIcon column="salida" /></div>
+                      </th>
+                      <th className="px-6 py-3 text-center cursor-pointer hover:text-sky-600" onClick={() => handleSort('retorno')}>
+                        <div className="flex items-center justify-center gap-1.5">Retorno <SortIcon column="retorno" /></div>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {paginatedAdherencia.length > 0 ? (
+                      paginatedAdherencia.map(item => (
+                        <tr key={item.id} className="hover:bg-slate-50/80 transition">
+                          <td className="px-6 py-3 font-bold text-slate-600">{item.fecha || '—'}</td>
+                          <td className="px-6 py-3 font-semibold text-slate-700">{item.cd || '—'}</td>
+                          <td className="px-6 py-3">
+                            <span 
+                              onClick={() => setSelectedPlateFilter(item.vehiculo)}
+                              className="font-black text-sky-600 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-100 cursor-pointer hover:bg-sky-100"
+                            >
+                              {item.vehiculo}
+                            </span>
+                          </td>
+                          <td className="px-6 py-3 font-semibold text-slate-600">{item.contratista}</td>
+                          <td className="px-6 py-3 font-medium text-slate-700 uppercase">{item.conductor}</td>
+                          <td className="px-6 py-3 text-center">
+                            {item.salida === '100%' ? (
+                              <span className="inline-block px-3 py-1 bg-emerald-100 text-emerald-800 rounded-lg font-black text-[10px] tracking-wider uppercase">
+                                REALIZADO
+                              </span>
+                            ) : (
+                              <span className="inline-block px-3 py-1 bg-rose-100 text-rose-800 rounded-lg font-black text-[10px] tracking-wider uppercase">
+                                PENDIENTE
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-6 py-3 text-center">
+                            {item.retorno === '100%' ? (
+                              <span className="inline-block px-3 py-1 bg-emerald-100 text-emerald-800 rounded-lg font-black text-[10px] tracking-wider uppercase">
+                                REALIZADO
+                              </span>
+                            ) : (
+                              <span className="inline-block px-3 py-1 bg-rose-100 text-rose-800 rounded-lg font-black text-[10px] tracking-wider uppercase">
+                                PENDIENTE
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                          No se encontraron registros con los filtros seleccionados
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {totalPagesAdherencia > 1 && (
+                <div className="bg-slate-50 px-6 py-3 flex items-center justify-between border-t border-slate-200 text-xs">
+                  <span className="font-bold text-slate-500">
+                    Mostrando página {currentPage} de {totalPagesAdherencia} ({filteredAdherencia.length} registros)
+                  </span>
+                  <div className="flex gap-2">
+                    <button 
+                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))} 
+                      disabled={currentPage === 1}
+                      className="p-1.5 bg-white border border-slate-200 rounded-lg disabled:opacity-40 hover:bg-slate-100"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <button 
+                      onClick={() => setCurrentPage(p => Math.min(totalPagesAdherencia, p + 1))} 
+                      disabled={currentPage === totalPagesAdherencia}
+                      className="p-1.5 bg-white border border-slate-200 rounded-lg disabled:opacity-40 hover:bg-slate-100"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            {/* 4 KPIs Novedades */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center font-black">
+                  <ShieldAlert size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Total Novedades</p>
+                  <p className="text-2xl font-black text-slate-900">{novedadesStats.total}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-rose-100 shadow-sm flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-black">
+                  <AlertTriangle size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Novedades Críticas</p>
+                  <p className="text-2xl font-black text-rose-600">{novedadesStats.criticas}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-black">
+                  <Truck size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Placas con Novedad</p>
+                  <p className="text-2xl font-black text-slate-900">{novedadesStats.placasCount}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">
+                  <FileText size={24} />
+                </div>
+                <div>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Comentarios</p>
+                  <p className="text-2xl font-black text-slate-900">{novedadesStats.comentariosCount}</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Gráficas Novedades: Categorías y Top Placas */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Novedades por Categoría */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                  <Filter size={16} className="text-sky-500" />
+                  Novedades por Categoría
+                </h3>
+                <div className="h-72">
+                  {novedadesStats.categoriaBars.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={novedadesStats.categoriaBars} layout="vertical" margin={{ left: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
+                        <XAxis type="number" tick={{fontSize: 10, fill: '#64748B'}} />
+                        <YAxis dataKey="name" type="category" tick={{fontSize: 10, fill: '#64748B'}} width={90} />
+                        <Tooltip />
+                        <Bar dataKey="count" fill="#FCD34D" radius={[0, 4, 4, 0]} barSize={14}>
+                          <LabelList dataKey="count" position="right" style={{fontSize: '10px', fontWeight: 'bold', fill: '#1e293b'}} />
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin datos</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Top 8 Placas con más novedades */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                  <Truck size={16} className="text-rose-500" />
+                  Top 8 Placas con Más Novedades (Críticas en Rojo)
+                </h3>
+                <div className="space-y-3 max-h-72 overflow-y-auto pr-2">
+                  {novedadesStats.topPlacasNovedades.length > 0 ? (
+                    novedadesStats.topPlacasNovedades.map(p => (
+                      <div 
+                        key={p.plate} 
+                        onClick={() => setSelectedPlateFilter(p.plate)}
+                        className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 cursor-pointer transition"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="font-black text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-xs">
+                            {p.plate}
+                          </span>
+                          {p.critico > 0 && (
+                            <span className="text-[10px] font-black bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md">
+                              {p.critico} críticas
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-black text-slate-800">{p.total} total</span>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin placas con novedades</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Tabla de Novedades */}
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest">
+                  Registro Detallado de Novedades ({filteredNovedades.length})
+                </h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-black uppercase tracking-wider">
+                      <th className="px-6 py-3">Fecha y Hora</th>
+                      <th className="px-6 py-3">Placa / Transportadora</th>
+                      <th className="px-6 py-3">CD</th>
+                      <th className="px-6 py-3">Conductor</th>
+                      <th className="px-6 py-3">Tipo</th>
+                      <th className="px-6 py-3">Categoría</th>
+                      <th className="px-6 py-3">Pregunta / Respuesta</th>
+                      <th className="px-6 py-3 text-center">Link</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {loadingNovedades ? (
+                      <tr>
+                        <td colSpan={8} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                          Cargando novedades desde Google Sheets...
+                        </td>
+                      </tr>
+                    ) : paginatedNovedades.length > 0 ? (
+                      paginatedNovedades.map(item => {
+                        // Color de categoría según reglas
+                        let catBg = 'bg-amber-100 text-amber-800 border-amber-200';
+                        if (item.critico) catBg = 'bg-rose-100 text-rose-800 border-rose-200';
+                        else if (item.isComentario) catBg = 'bg-indigo-100 text-indigo-800 border-indigo-200';
+
+                        return (
+                          <tr key={item.id} className="hover:bg-slate-50/80 transition">
+                            <td className="px-6 py-3 font-medium text-slate-600 whitespace-nowrap">{item.fechaHora}</td>
+                            <td className="px-6 py-3">
+                              <span 
+                                onClick={() => setSelectedPlateFilter(item.placa)}
+                                className="font-black text-sky-600 bg-sky-50 px-2 py-0.5 rounded-lg border border-sky-100 cursor-pointer hover:bg-sky-100 mr-1.5"
+                              >
+                                {item.placa}
+                              </span>
+                              <span className="text-slate-500 text-[11px] font-semibold">{item.transportadora}</span>
+                            </td>
+                            <td className="px-6 py-3 font-semibold text-slate-700">{item.cd}</td>
+                            <td className="px-6 py-3 font-medium text-slate-700 uppercase">{item.conductor}</td>
+                            <td className="px-6 py-3 font-bold text-slate-600">{item.tipo}</td>
+                            <td className="px-6 py-3">
+                              <span className={`inline-block px-2.5 py-1 rounded-lg font-black text-[10px] uppercase border ${catBg}`}>
+                                {item.categoria} {item.critico && '• CRÍTICO'}
+                              </span>
+                            </td>
+                            <td className="px-6 py-3 max-w-xs">
+                              <p className="font-bold text-slate-800 truncate">{item.pregunta}</p>
+                              <p className="text-slate-600 italic truncate mt-0.5">{item.respuesta}</p>
+                            </td>
+                            <td className="px-6 py-3 text-center">
+                              {item.link ? (
+                                <a 
+                                  href={item.link} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="inline-flex p-2 bg-sky-50 text-sky-600 hover:bg-sky-100 rounded-xl transition"
+                                  title="Abrir evidencia / formulario en vecfleet"
+                                >
+                                  <ExternalLink size={14} />
+                                </a>
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={8} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                          No se encontraron novedades con los filtros seleccionados
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {totalPagesNovedades > 1 && (
+                <div className="bg-slate-50 px-6 py-3 flex items-center justify-between border-t border-slate-200 text-xs">
+                  <span className="font-bold text-slate-500">
+                    Mostrando página {currentPage} de {totalPagesNovedades} ({filteredNovedades.length} registros)
+                  </span>
+                  <div className="flex gap-2">
+                    <button 
+                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))} 
+                      disabled={currentPage === 1}
+                      className="p-1.5 bg-white border border-slate-200 rounded-lg disabled:opacity-40 hover:bg-slate-100"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <button 
+                      onClick={() => setCurrentPage(p => Math.min(totalPagesNovedades, p + 1))} 
+                      disabled={currentPage === totalPagesNovedades}
+                      className="p-1.5 bg-white border border-slate-200 rounded-lg disabled:opacity-40 hover:bg-slate-100"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

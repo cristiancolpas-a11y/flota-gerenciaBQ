@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import { Vehicle, Driver, Report, NoveltyReport, MileageLog, Calibration, CalibrationSemaforo, TirePressures, WashReport, Fine, ForkliftFine, Preventive, ForkliftPreventive, AvailabilityRecord, AvailabilityPctRecord, AvailabilitySummary, FleetComposition, OperationalIndicator, WorkshopRecord, CheckList, FuelPerformance, PlateAdherence, Corrective, UnavailabilityRecord, OperatorRecord, ControlTowerRecord, AuditRecord, AuditMasterVehicle, FleetListRecord, FleetStandardAudit, WorkshopActivityRecord, FleetCierreRecord, FleetSeguimientoRecord, VaradaRecord, SparePartRecord, ForkliftClosure, VehicleInventory, NovedadFlt, AdherenciaRecord, MatrizPolivalenciaRecord } from '../types';
+import { Vehicle, Driver, Report, NoveltyReport, MileageLog, Calibration, CalibrationSemaforo, TirePressures, WashReport, Fine, ForkliftFine, Preventive, ForkliftPreventive, AvailabilityRecord, AvailabilityPctRecord, AvailabilitySummary, FleetComposition, OperationalIndicator, WorkshopRecord, CheckList, NovedadCheckList, FuelPerformance, PlateAdherence, Corrective, UnavailabilityRecord, OperatorRecord, ControlTowerRecord, AuditRecord, AuditMasterVehicle, FleetListRecord, FleetStandardAudit, WorkshopActivityRecord, FleetCierreRecord, FleetSeguimientoRecord, VaradaRecord, SparePartRecord, ForkliftClosure, VehicleInventory, NovedadFlt, AdherenciaRecord, MatrizPolivalenciaRecord } from '../types';
 import { calculateStatus, normalizePlate, normalizeStr, getDaysDiff } from '../utils';
 
 export const DEFAULT_WORKING_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbybbhQJ2o9Xs1fHtqbfG_zopNhCF39tTwwJX6lYGRzTAKoaY4euN2aAjPk4LKObyb-3nw/exec';
@@ -1723,91 +1723,198 @@ const processWorkshopRecordRows = (rows: any[][]): WorkshopRecord[] => {
     });
 };
 
+export const CHECKLIST_NEW_DOC_ID = '1t9bnx5y5vk9Ch_KsBgzNYsqLbaN6C_Dd7kqS5CIsSkI';
+
 export const fetchCheckListFromSheet = async (): Promise<CheckList[]> => {
-  const fetchFromSource = async (docId: string, sheetName: string, defaultCd: string): Promise<CheckList[]> => {
-    try {
-      const rows = await fetchDataFromGAS(docId, sheetName);
-      if (!rows || rows.length < 2) {
-        return fetchFromSourceCSV(docId, sheetName, defaultCd);
+  const docId = CHECKLIST_NEW_DOC_ID;
+  const sheetName = 'RUTA';
+  
+  const parseRows = (rows: any[][]): CheckList[] => {
+    if (!rows || rows.length < 2) return [];
+    const headers = rows[0].map(h => cleanSheetValue(h).toUpperCase());
+    
+    const getIdx = (possibleNames: string[]): number => {
+      for (const name of possibleNames) {
+        const idx = headers.findIndex(h => h.includes(name));
+        if (idx !== -1) return idx;
       }
-      return processCheckListRows(rows, docId, defaultCd);
-    } catch (e) { 
-      return fetchFromSourceCSV(docId, sheetName, defaultCd); 
-    }
-  };
+      return -1;
+    };
 
-  const fetchFromSourceCSV = async (docId: string, sheetName: string, defaultCd: string): Promise<CheckList[]> => {
-    try {
-      const url = `https://docs.google.com/spreadsheets/d/${docId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}${getCacheBuster()}`;
-      const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
-      const csvText = await response.text();
-      if (!csvText || csvText.includes("<!DOCTYPE html")) return [];
-      
-      return new Promise((resolve) => {
-        Papa.parse(csvText, {
-          header: false, skipEmptyLines: 'greedy',
-          complete: (results) => {
-            const rows = results.data as any[][];
-            resolve(processCheckListRows(rows, docId, defaultCd));
-          },
-          error: () => resolve([])
-        });
-      });
-    } catch (e) { return []; }
-  };
+    const llaveIdx = getIdx(['LLAVE']);
+    const fechaIdx = getIdx(['FECHA']);
+    const transIdx = getIdx(['TRANSPORTE']);
+    const centroIdx = getIdx(['CENTRO']);
+    const placaIdx = getIdx(['PLACA']);
+    const condIdx = getIdx(['CONDUCTOR']);
+    const salidaIdx = getIdx(['SALIDA']);
+    const retornoIdx = getIdx(['RETORNO']);
 
-  const processCheckListRows = (rows: any[][], docId: string, defaultCd: string): CheckList[] => {
     return rows.slice(1)
-      .filter(row => {
-        if (!row || !row[8]) return false;
-        const empresa = cleanSheetValue(row[8]).toUpperCase();
-        return empresa === 'BAVARIA';
-      })
+      .filter(row => row && (row[placaIdx] !== undefined || row[2] !== undefined))
       .map((row, i): CheckList => {
-        const fecha = parseFlexibleDate(row[1]);
-        const rawConductor = cleanSheetValue(row[9]);
-        const rawSalida = cleanSheetValue(row[3]);
-        const rawRetorno = cleanSheetValue(row[4]);
-        const rawSemana = cleanSheetValue(row[10]);
+        const rawLlave = cleanSheetValue(row[llaveIdx !== -1 ? llaveIdx : 0]);
+        const fecha = parseFlexibleDate(row[fechaIdx !== -1 ? fechaIdx : 1]);
+        const transporte = cleanSheetValue(row[transIdx !== -1 ? transIdx : 2]);
+        const centro = cleanSheetValue(row[centroIdx !== -1 ? centroIdx : 3]).toUpperCase();
+        const placa = normalizePlate(cleanSheetValue(row[placaIdx !== -1 ? placaIdx : 4]));
+        const rawConductor = cleanSheetValue(row[condIdx !== -1 ? condIdx : 5]);
+        const rawSalida = cleanSheetValue(row[salidaIdx !== -1 ? salidaIdx : 6]);
+        const rawRetorno = cleanSheetValue(row[retornoIdx !== -1 ? retornoIdx : 7]);
 
-        let semanaStr = rawSemana;
-        if (!semanaStr || semanaStr.trim() === '') {
-          try {
-            if (fecha) {
-              const d = new Date(fecha + 'T12:00:00');
-              if (!isNaN(d.getTime())) {
-                semanaStr = String(getWeekNumber(d));
-              }
-            }
-          } catch (e) {
-            semanaStr = '';
-          }
+        let cd = 'GALAPA';
+        let source: 'ARENOSA' | 'GALAPA' = 'GALAPA';
+        if (centro.includes('ARENOSA') || centro.includes('LA ARENOSA')) {
+          cd = 'LA ARENOSA';
+          source = 'ARENOSA';
         }
 
+        let semanaStr = '';
+        try {
+          if (fecha) {
+            const d = new Date(fecha + 'T12:00:00');
+            if (!isNaN(d.getTime())) {
+              semanaStr = String(getWeekNumber(d));
+            }
+          }
+        } catch (e) {}
+
+        const conductor = (!rawConductor || rawConductor.toUpperCase() === 'PENDIENTE' || rawConductor.trim() === '') 
+          ? 'Sin checklist' 
+          : rawConductor;
+
+        const isSalidaOk = rawSalida === '1' || rawSalida === '1.0' || rawSalida.toLowerCase() === 'true';
+        const isRetornoOk = rawRetorno === '1' || rawRetorno === '1.0' || rawRetorno.toLowerCase() === 'true';
+
         return {
-          id: `check-${docId}-${i}`,
-          fecha: fecha,
-          vehiculo: normalizePlate(cleanSheetValue(row[2])),
-          salida: rawSalida === '1' ? '100%' : '0%',
-          retorno: rawRetorno === '1' ? '100%' : '0%',
-          estado: cleanSheetValue(row[6]),
-          contratista: cleanSheetValue(row[7]),
-          empresa: cleanSheetValue(row[8]),
-          conductor: rawConductor.trim() === '' ? '#N/A' : rawConductor,
+          id: rawLlave ? `${rawLlave}-${i}` : `check-${i}-${placa}-${fecha}`,
+          fecha,
+          vehiculo: placa,
+          salida: isSalidaOk ? '100%' : '0%',
+          retorno: isRetornoOk ? '100%' : '0%',
+          estado: isSalidaOk ? 'REALIZADO' : 'PENDIENTE',
+          contratista: transporte || 'GENERAL',
+          empresa: 'BAVARIA',
+          conductor,
           semana: semanaStr,
-          novedades: cleanSheetValue(row[12]) || '',
-          cd: defaultCd,
-          source: defaultCd === 'LA ARENOSA' ? 'ARENOSA' : 'GALAPA'
+          novedades: '',
+          cd,
+          source
         };
       });
   };
 
-  const [arenosa, galapa] = await Promise.all([
-    fetchFromSource(CHECKLIST_DOC_ID, 'DATA', 'LA ARENOSA'),
-    fetchFromSource(CHECKLIST_GALAPA_DOC_ID, 'DATA', 'GALAPA')
-  ]);
+  try {
+    const rows = await fetchDataFromGAS(docId, sheetName);
+    if (rows && rows.length >= 2) {
+      return parseRows(rows);
+    }
+  } catch (e) {}
 
-  return [...arenosa, ...galapa];
+  // Fallback CSV gviz
+  try {
+    const url = `https://docs.google.com/spreadsheets/d/${docId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}${getCacheBuster()}`;
+    const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    const csvText = await response.text();
+    if (csvText && !csvText.includes('<!DOCTYPE html')) {
+      const parsed = Papa.parse(csvText, { skipEmptyLines: true });
+      if (parsed.data && (parsed.data as any[][]).length >= 2) {
+        return parseRows(parsed.data as any[][]);
+      }
+    }
+  } catch (e) {}
+
+  return [];
+};
+
+export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckList[]> => {
+  const docId = CHECKLIST_NEW_DOC_ID;
+  const sheetName = 'NOVEDADES';
+
+  const parseRows = (rows: any[][]): NovedadCheckList[] => {
+    if (!rows || rows.length < 2) return [];
+    const headers = rows[0].map(h => cleanSheetValue(h).toUpperCase());
+
+    const getIdx = (possibleNames: string[]): number => {
+      for (const name of possibleNames) {
+        const idx = headers.findIndex(h => h.includes(name));
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+
+    const fhIdx = getIdx(['FECHA Y HORA', 'FECHA']);
+    const placaIdx = getIdx(['PLACA']);
+    const cdIdx = getIdx(['CD']);
+    const transpIdx = getIdx(['TRANSPORTADORA', 'CONTRATISTA']);
+    const condIdx = getIdx(['CONDUCTOR']);
+    const tipoIdx = getIdx(['TIPO']);
+    const catIdx = getIdx(['CATEGORÍA', 'CATEGORIA']);
+    const critIdx = getIdx(['CRÍTICO', 'CRITICO']);
+    const pregIdx = getIdx(['PREGUNTA']);
+    const respIdx = getIdx(['RESPUESTA']);
+    const linkIdx = getIdx(['LINK']);
+    const idIdx = getIdx(['ID']);
+
+    return rows.slice(1)
+      .filter(row => row && (row[placaIdx !== -1 ? placaIdx : 1] !== undefined))
+      .map((row, i): NovedadCheckList => {
+        const fechaHora = cleanSheetValue(row[fhIdx !== -1 ? fhIdx : 0]);
+        const fechaIso = parseFlexibleDate(fechaHora.split(' ')[0]) || new Date().toISOString().split('T')[0];
+        const placa = normalizePlate(cleanSheetValue(row[placaIdx !== -1 ? placaIdx : 1]));
+        const cd = cleanSheetValue(row[cdIdx !== -1 ? cdIdx : 2]);
+        const transportadora = cleanSheetValue(row[transpIdx !== -1 ? transpIdx : 3]);
+        const conductor = cleanSheetValue(row[condIdx !== -1 ? condIdx : 4]);
+        const tipo = cleanSheetValue(row[tipoIdx !== -1 ? tipoIdx : 5]);
+        const categoria = cleanSheetValue(row[catIdx !== -1 ? catIdx : 6]).toUpperCase();
+        const criticoStr = cleanSheetValue(row[critIdx !== -1 ? critIdx : 7]).toUpperCase();
+        const pregunta = cleanSheetValue(row[pregIdx !== -1 ? pregIdx : 8]);
+        const respuesta = cleanSheetValue(row[respIdx !== -1 ? respIdx : 9]);
+        const link = cleanSheetValue(row[linkIdx !== -1 ? linkIdx : 10]);
+        const id = cleanSheetValue(row[idIdx !== -1 ? idIdx : 11]) || `nov-cl-${i}`;
+
+        const isCritico = criticoStr.includes('CRÍTICO') || criticoStr.includes('CRITICO') || criticoStr === '1' || criticoStr === 'SI';
+        const isComentario = categoria.includes('COMENTARIO') || categoria === 'ORD' || ['NO', 'OK', 'NA', 'N/A', 'BIEN', 'TODO BIEN', 'TODO EN ORDEN', 'NINGUNO', 'SIN NOVEDAD', 'SIN NOVEDADES', 'NADA'].includes(respuesta.toUpperCase());
+
+        return {
+          id,
+          fechaHora,
+          fechaIso,
+          placa,
+          cd,
+          transportadora,
+          conductor,
+          tipo,
+          categoria: categoria || 'GENERAL',
+          critico: isCritico,
+          pregunta,
+          respuesta,
+          link,
+          isComentario
+        };
+      });
+  };
+
+  try {
+    const rows = await fetchDataFromGAS(docId, sheetName);
+    if (rows && rows.length >= 2) {
+      return parseRows(rows);
+    }
+  } catch (e) {}
+
+  try {
+    const url = `https://docs.google.com/spreadsheets/d/${docId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}${getCacheBuster()}`;
+    const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    const csvText = await response.text();
+    if (csvText && !csvText.includes('<!DOCTYPE html')) {
+      const parsed = Papa.parse(csvText, { skipEmptyLines: true });
+      if (parsed.data && (parsed.data as any[][]).length >= 2) {
+        return parseRows(parsed.data as any[][]);
+      }
+    }
+  } catch (e) {}
+
+  return [];
 };
 
 export const fetchUnavailabilityFromSheet = async (): Promise<UnavailabilityRecord[]> => {
