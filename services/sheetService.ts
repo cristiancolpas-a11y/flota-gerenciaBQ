@@ -1725,6 +1725,66 @@ const processWorkshopRecordRows = (rows: any[][]): WorkshopRecord[] => {
 
 export const CHECKLIST_NEW_DOC_ID = '1t9bnx5y5vk9Ch_KsBgzNYsqLbaN6C_Dd7kqS5CIsSkI';
 
+export const normalizarCd = (valor: string): { cd: string; codigoCd: string; source: 'ARENOSA' | 'GALAPA' | string } => {
+  const norm = (valor || '').toString().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  if (norm.includes('AV74') || norm.includes('ARENOSA')) {
+    return { cd: 'LA ARENOSA', codigoCd: 'AV74', source: 'ARENOSA' };
+  }
+  if (norm.includes('AV76') || norm.includes('GALAPA')) {
+    return { cd: 'GALAPA', codigoCd: 'AV76', source: 'GALAPA' };
+  }
+  return { cd: valor || 'GENERAL', codigoCd: '', source: 'GENERAL' };
+};
+
+export const parseColombiaDateTime = (raw: any): { fecha: string; hora: string; timestamp: number; fechaHoraFormatted: string } => {
+  const s = cleanSheetValue(raw);
+  if (!s || s.toLowerCase().includes('fecha')) return { fecha: '', hora: '', timestamp: 0, fechaHoraFormatted: '' };
+
+  let dateObj: Date | null = null;
+
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const serial = parseFloat(s);
+    dateObj = new Date((serial - 25569) * 86400 * 1000);
+  } else if (/^\d{4}-\d{2}-\d{2}T/.test(s) || /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) {
+    dateObj = new Date(s);
+  } else {
+    const parts = s.split(/[\/\-\s:]/);
+    if (parts.length >= 3) {
+      let day = parseInt(parts[0], 10);
+      let month = parseInt(parts[1], 10) - 1;
+      let year = parseInt(parts[2], 10);
+      if (year < 100) year += 2000;
+      let hour = parts.length >= 4 ? parseInt(parts[3], 10) : 0;
+      let min = parts.length >= 5 ? parseInt(parts[4], 10) : 0;
+      dateObj = new Date(Date.UTC(year, month, day, hour + 5, min));
+    } else {
+      dateObj = new Date(s);
+    }
+  }
+
+  if (!dateObj || isNaN(dateObj.getTime())) {
+    const fallbackDate = parseFlexibleDate(s);
+    return { fecha: fallbackDate, hora: '00:00', timestamp: fallbackDate ? new Date(fallbackDate + 'T00:00:00').getTime() : 0, fechaHoraFormatted: s };
+  }
+
+  const utcMs = dateObj.getTime();
+  const colMs = utcMs - (5 * 3600 * 1000);
+  const colDate = new Date(colMs);
+
+  const y = colDate.getUTCFullYear();
+  const m = String(colDate.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(colDate.getUTCDate()).padStart(2, '0');
+  const hh = String(colDate.getUTCHours()).padStart(2, '0');
+  const mm = String(colDate.getUTCMinutes()).padStart(2, '0');
+
+  return {
+    fecha: `${y}-${m}-${d}`,
+    hora: `${hh}:${mm}`,
+    timestamp: colMs,
+    fechaHoraFormatted: `${d}/${m}/${y} ${hh}:${mm}`
+  };
+};
+
 export const fetchCheckListFromSheet = async (): Promise<CheckList[]> => {
   const docId = CHECKLIST_NEW_DOC_ID;
   const sheetName = 'RUTA';
@@ -1751,28 +1811,24 @@ export const fetchCheckListFromSheet = async (): Promise<CheckList[]> => {
     const retornoIdx = getIdx(['RETORNO']);
 
     return rows.slice(1)
-      .filter(row => row && (row[placaIdx] !== undefined || row[2] !== undefined))
+      .filter(row => row && (row[placaIdx !== -1 ? placaIdx : 4] !== undefined || row[2] !== undefined))
       .map((row, i): CheckList => {
         const rawLlave = cleanSheetValue(row[llaveIdx !== -1 ? llaveIdx : 0]);
-        const fecha = parseFlexibleDate(row[fechaIdx !== -1 ? fechaIdx : 1]);
+        const fechaRaw = cleanSheetValue(row[fechaIdx !== -1 ? fechaIdx : 1]);
+        const dt = parseColombiaDateTime(fechaRaw);
         const transporte = cleanSheetValue(row[transIdx !== -1 ? transIdx : 2]);
-        const centro = cleanSheetValue(row[centroIdx !== -1 ? centroIdx : 3]).toUpperCase();
+        const centroRaw = cleanSheetValue(row[centroIdx !== -1 ? centroIdx : 3]);
         const placa = normalizePlate(cleanSheetValue(row[placaIdx !== -1 ? placaIdx : 4]));
         const rawConductor = cleanSheetValue(row[condIdx !== -1 ? condIdx : 5]);
         const rawSalida = cleanSheetValue(row[salidaIdx !== -1 ? salidaIdx : 6]);
         const rawRetorno = cleanSheetValue(row[retornoIdx !== -1 ? retornoIdx : 7]);
 
-        let cd = 'GALAPA';
-        let source: 'ARENOSA' | 'GALAPA' = 'GALAPA';
-        if (centro.includes('ARENOSA') || centro.includes('LA ARENOSA')) {
-          cd = 'LA ARENOSA';
-          source = 'ARENOSA';
-        }
+        const normCd = normalizarCd(centroRaw);
 
         let semanaStr = '';
         try {
-          if (fecha) {
-            const d = new Date(fecha + 'T12:00:00');
+          if (dt.fecha) {
+            const d = new Date(dt.fecha + 'T12:00:00');
             if (!isNaN(d.getTime())) {
               semanaStr = String(getWeekNumber(d));
             }
@@ -1787,8 +1843,10 @@ export const fetchCheckListFromSheet = async (): Promise<CheckList[]> => {
         const isRetornoOk = rawRetorno === '1' || rawRetorno === '1.0' || rawRetorno.toLowerCase() === 'true';
 
         return {
-          id: rawLlave ? `${rawLlave}-${i}` : `check-${i}-${placa}-${fecha}`,
-          fecha,
+          id: rawLlave ? `${rawLlave}-${i}` : `check-${i}-${placa}-${dt.fecha}`,
+          fecha: dt.fecha,
+          hora: dt.hora,
+          timestamp: dt.timestamp,
           vehiculo: placa,
           salida: isSalidaOk ? '100%' : '0%',
           retorno: isRetornoOk ? '100%' : '0%',
@@ -1798,8 +1856,9 @@ export const fetchCheckListFromSheet = async (): Promise<CheckList[]> => {
           conductor,
           semana: semanaStr,
           novedades: '',
-          cd,
-          source
+          cd: normCd.cd,
+          codigoCd: normCd.codigoCd,
+          source: normCd.source as any
         };
       });
   };
@@ -1811,7 +1870,6 @@ export const fetchCheckListFromSheet = async (): Promise<CheckList[]> => {
     }
   } catch (e) {}
 
-  // Fallback CSV gviz
   try {
     const url = `https://docs.google.com/spreadsheets/d/${docId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}${getCacheBuster()}`;
     const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
@@ -1853,16 +1911,14 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
     const critIdx = getIdx(['CRÍTICO', 'CRITICO']);
     const pregIdx = getIdx(['PREGUNTA']);
     const respIdx = getIdx(['RESPUESTA']);
-    const linkIdx = getIdx(['LINK']);
-    const idIdx = getIdx(['ID']);
 
-    return rows.slice(1)
+    const rawRows = rows.slice(1)
       .filter(row => row && (row[placaIdx !== -1 ? placaIdx : 1] !== undefined))
       .map((row, i): NovedadCheckList => {
-        const fechaHora = cleanSheetValue(row[fhIdx !== -1 ? fhIdx : 0]);
-        const fechaIso = parseFlexibleDate(fechaHora.split(' ')[0]) || new Date().toISOString().split('T')[0];
+        const dtRaw = cleanSheetValue(row[fhIdx !== -1 ? fhIdx : 0]);
+        const dt = parseColombiaDateTime(dtRaw);
         const placa = normalizePlate(cleanSheetValue(row[placaIdx !== -1 ? placaIdx : 1]));
-        const cd = cleanSheetValue(row[cdIdx !== -1 ? cdIdx : 2]);
+        const cdRaw = cleanSheetValue(row[cdIdx !== -1 ? cdIdx : 2]);
         const transportadora = cleanSheetValue(row[transpIdx !== -1 ? transpIdx : 3]);
         const conductor = cleanSheetValue(row[condIdx !== -1 ? condIdx : 4]);
         const tipo = cleanSheetValue(row[tipoIdx !== -1 ? tipoIdx : 5]);
@@ -1870,18 +1926,22 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
         const criticoStr = cleanSheetValue(row[critIdx !== -1 ? critIdx : 7]).toUpperCase();
         const pregunta = cleanSheetValue(row[pregIdx !== -1 ? pregIdx : 8]);
         const respuesta = cleanSheetValue(row[respIdx !== -1 ? respIdx : 9]);
-        const link = cleanSheetValue(row[linkIdx !== -1 ? linkIdx : 10]);
-        const id = cleanSheetValue(row[idIdx !== -1 ? idIdx : 11]) || `nov-cl-${i}`;
+
+        const normCd = normalizarCd(cdRaw);
 
         const isCritico = criticoStr.includes('CRÍTICO') || criticoStr.includes('CRITICO') || criticoStr === '1' || criticoStr === 'SI';
         const isComentario = categoria.includes('COMENTARIO') || categoria === 'ORD' || ['NO', 'OK', 'NA', 'N/A', 'BIEN', 'TODO BIEN', 'TODO EN ORDEN', 'NINGUNO', 'SIN NOVEDAD', 'SIN NOVEDADES', 'NADA'].includes(respuesta.toUpperCase());
 
         return {
-          id,
-          fechaHora,
-          fechaIso,
+          id: `nov-${i}-${placa}-${dt.timestamp}`,
+          fechaHora: dt.fechaHoraFormatted || dtRaw,
+          fecha: dt.fecha,
+          hora: dt.hora,
+          timestamp: dt.timestamp,
           placa,
-          cd,
+          cd: normCd.cd,
+          codigoCd: normCd.codigoCd,
+          source: normCd.source,
           transportadora,
           conductor,
           tipo,
@@ -1889,10 +1949,19 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
           critico: isCritico,
           pregunta,
           respuesta,
-          link,
           isComentario
         };
       });
+
+    // Deduplicate: placa + timestamp + pregunta + respuesta
+    const uniqueMap = new Map<string, NovedadCheckList>();
+    rawRows.forEach(n => {
+      const uniqueKey = `${n.placa}_${n.timestamp}_${n.pregunta.toLowerCase()}_${n.respuesta.toLowerCase()}`;
+      if (!uniqueMap.has(uniqueKey)) {
+        uniqueMap.set(uniqueKey, n);
+      }
+    });
+    return Array.from(uniqueMap.values());
   };
 
   try {

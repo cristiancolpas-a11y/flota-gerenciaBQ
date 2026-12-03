@@ -330,6 +330,8 @@ export interface OperationalIndicator {
 export interface CheckList {
   id: string;
   fecha: string;
+  hora?: string;
+  timestamp?: number;
   vehiculo: string;
   salida: string;
   retorno: string;
@@ -340,24 +342,28 @@ export interface CheckList {
   semana: string;
   novedades: string;
   cd?: string;
-  source?: 'ARENOSA' | 'GALAPA';
+  codigoCd?: string;
+  source?: 'ARENOSA' | 'GALAPA' | string;
 }
 
 export interface NovedadCheckList {
   id: string;
-  fechaHora: string;       // FECHA Y HORA
-  fechaIso: string;        // YYYY-MM-DD para filtros
+  fechaHora: string;       // FECHA Y HORA formateada
+  fecha: string;           // YYYY-MM-DD
+  hora: string;            // HH:mm
+  timestamp: number;       // numérico para ordenar
   placa: string;           // PLACA
-  cd: string;              // CD (ej. AV74-LA ARENOSA)
+  cd: string;              // CD normalizado
+  codigoCd: string;        // AV74 / AV76
+  source: 'ARENOSA' | 'GALAPA' | string;
   transportadora: string;  // TRANSPORTADORA
   conductor: string;       // CONDUCTOR
-  tipo: string;            // TIPO (Inicio de Ruta / Final de Ruta)
-  categoria: string;       // CATEGORÍA (MEC, LLA, SEG, VIS, TEC, EQU, LUZ, CAR, CARRET, DOC, ORD, COMENTARIO...)
-  critico: boolean;        // CRÍTICO ("CRÍTICO" -> true)
+  tipo: string;            // TIPO
+  categoria: string;       // CATEGORÍA
+  critico: boolean;        // CRÍTICO
   pregunta: string;        // PREGUNTA
   respuesta: string;       // RESPUESTA
-  link: string;            // LINK
-  isComentario: boolean;   // Si es categoría comentario o respuesta simple
+  isComentario: boolean;   // Si es comentario simple
 }
 
 export interface FuelPerformance {

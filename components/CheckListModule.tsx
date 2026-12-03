@@ -3,14 +3,14 @@ import { CheckList, NovedadCheckList } from '../types';
 import { 
   Search, Filter, Calendar, Truck, User, ClipboardList, Clock, Building2, Hash, 
   ChevronLeft, ChevronRight, TrendingUp, Award, AlertCircle, ArrowUpDown, ArrowUp, 
-  ArrowDown, LayoutGrid, AlertTriangle, UserX, XCircle, ExternalLink, RefreshCw, CheckCircle2, ShieldAlert, FileText, Check 
+  ArrowDown, LayoutGrid, AlertTriangle, UserX, XCircle, RefreshCw, CheckCircle2, ShieldAlert, FileText, Check, X 
 } from 'lucide-react';
 import { normalizePlate } from '../utils';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
   PieChart, Pie, Legend, LabelList, LineChart, Line, ComposedChart
 } from 'recharts';
-import { fetchNovedadesCheckListFromSheet, CHECKLIST_NEW_DOC_ID } from '../services/sheetService';
+import { fetchNovedadesCheckListFromSheet } from '../services/sheetService';
 
 interface CheckListModuleProps {
   checkLists: CheckList[];
@@ -18,26 +18,50 @@ interface CheckListModuleProps {
   isSyncing?: boolean;
 }
 
+interface FilterState {
+  cds: string[]; // ['ARENOSA'], ['GALAPA'], or []
+  desde: string;
+  hasta: string;
+  contratistas: string[];
+  transportadoras: string[];
+  placas: string[];
+  conductores: string[];
+  estados: string[];
+  categorias: string[];
+  tipos: string[];
+  soloCriticas: boolean;
+  ocultarComentariosSimples: boolean;
+  busqueda: string;
+}
+
 const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh, isSyncing }) => {
   const [subView, setSubView] = useState<'ADHERENCIA' | 'NOVEDADES'>('ADHERENCIA');
-  const [activeTab, setActiveTab] = useState<'ALL' | 'ARENOSA' | 'GALAPA'>('ALL');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [selectedContractor, setSelectedContractor] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('');
-  const [selectedPlateFilter, setSelectedPlateFilter] = useState('');
-  const [onlyCritical, setOnlyCritical] = useState(false);
-  const [hideSimpleComments, setHideSimpleComments] = useState(true);
+  
+  const [filters, setFilters] = useState<FilterState>({
+    cds: [],
+    desde: '',
+    hasta: '',
+    contratistas: [],
+    transportadoras: [],
+    placas: [],
+    conductores: [],
+    estados: [],
+    categorias: [],
+    tipos: [],
+    soloCriticas: false,
+    ocultarComentariosSimples: true, // activo por defecto
+    busqueda: ''
+  });
 
   const [novedades, setNovedades] = useState<NovedadCheckList[]>([]);
   const [loadingNovedades, setLoadingNovedades] = useState(false);
 
-  const [sortConfig, setSortConfig] = useState<{ key: string | null, direction: 'asc' | 'desc' }>({ key: 'fecha', direction: 'desc' });
+  const [sortViajes, setSortViajes] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'fecha', direction: 'desc' });
+  const [sortNovedades, setSortNovedades] = useState<{ key: string, direction: 'asc' | 'desc' }>({ key: 'timestamp', direction: 'desc' });
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15;
 
-  // Cargar novedades de la pestaña NOVEDADES
+  // Cargar novedades
   useEffect(() => {
     let active = true;
     const loadNov = async () => {
@@ -55,43 +79,40 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     return () => { active = false; };
   }, []);
 
-  // Filtrado de Adherencia (pestaña RUTA)
-  const tabFilteredCheckLists = useMemo(() => {
-    return checkLists.filter(c => {
-      if (activeTab === 'ALL') return true;
-      if (activeTab === 'ARENOSA') return c.source === 'ARENOSA';
-      if (activeTab === 'GALAPA') return c.source === 'GALAPA';
-      return true;
+  const toggleFilter = (key: keyof FilterState, val: string) => {
+    setFilters(prev => {
+      const list = (prev[key] as string[]) || [];
+      const exists = list.includes(val);
+      const updated = exists ? list.filter(item => item !== val) : [...list, val];
+      return { ...prev, [key]: updated };
     });
-  }, [checkLists, activeTab]);
+    setCurrentPage(1);
+  };
 
-  const contractors = useMemo(() => {
-    const unique = new Set(tabFilteredCheckLists.map(c => c.contratista).filter(Boolean));
-    return Array.from(unique).sort();
-  }, [tabFilteredCheckLists]);
+  const setCdFilter = (source: string | null) => {
+    setFilters(prev => ({
+      ...prev,
+      cds: source ? [source] : []
+    }));
+    setCurrentPage(1);
+  };
 
-  const categories = useMemo(() => {
-    const unique = new Set(novedades.map(n => n.categoria).filter(Boolean));
-    return Array.from(unique).sort();
-  }, [novedades]);
-
-  // Filtrado de datos Adherencia
-  const filteredAdherencia = useMemo(() => {
-    const startObj = startDate ? new Date(startDate) : null;
+  // Único useMemo para viajes filtrados
+  const viajesFiltrados = useMemo(() => {
+    const startObj = filters.desde ? new Date(filters.desde) : null;
     if (startObj) startObj.setHours(0, 0, 0, 0);
-    const endObj = endDate ? new Date(endDate) : null;
+    const endObj = filters.hasta ? new Date(filters.hasta) : null;
     if (endObj) endObj.setHours(0, 0, 0, 0);
-    const searchLower = searchTerm.toLowerCase();
+    const searchLower = filters.busqueda.toLowerCase();
 
-    return tabFilteredCheckLists.filter(item => {
-      const matchesSearch = searchTerm === '' || 
-        normalizePlate(item.vehiculo).includes(normalizePlate(searchTerm)) ||
-        item.conductor.toLowerCase().includes(searchLower) ||
-        item.contratista.toLowerCase().includes(searchLower);
-      
-      if (!matchesSearch) return false;
-      if (selectedContractor && item.contratista !== selectedContractor) return false;
-      if (selectedPlateFilter && normalizePlate(item.vehiculo) !== normalizePlate(selectedPlateFilter)) return false;
+    return checkLists.filter(item => {
+      // Filtro CD contra source (ARENOSA / GALAPA)
+      if (filters.cds.length > 0) {
+        if (!filters.cds.includes(item.source || '')) return false;
+      }
+      if (filters.contratistas.length > 0 && !filters.contratistas.includes(item.contratista)) return false;
+      if (filters.placas.length > 0 && !filters.placas.includes(normalizePlate(item.vehiculo))) return false;
+      if (filters.conductores.length > 0 && !filters.conductores.includes(item.conductor)) return false;
 
       if (startObj || endObj) {
         if (!item.fecha) return false;
@@ -100,133 +121,171 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
         if (startObj && itemDate < startObj) return false;
         if (endObj && itemDate > endObj) return false;
       }
+
+      if (filters.busqueda) {
+        const matches = normalizePlate(item.vehiculo).includes(normalizePlate(searchLower)) ||
+          item.conductor.toLowerCase().includes(searchLower) ||
+          item.contratista.toLowerCase().includes(searchLower) ||
+          (item.cd || '').toLowerCase().includes(searchLower) ||
+          (item.codigoCd || '').toLowerCase().includes(searchLower);
+        if (!matches) return false;
+      }
       return true;
     }).sort((a, b) => {
-      if (sortConfig.key) {
-        let valA: any = a[sortConfig.key as keyof CheckList];
-        let valB: any = b[sortConfig.key as keyof CheckList];
-
-        if (sortConfig.key === 'salida' || sortConfig.key === 'retorno') {
-          valA = parseInt(valA?.replace('%', '') || '0');
-          valB = parseInt(valB?.replace('%', '') || '0');
-        } else if (sortConfig.key === 'fecha') {
-          valA = a.fecha || '';
-          valB = b.fecha || '';
-        }
-
-        if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-        if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-        return 0;
+      let valA: any = a[sortViajes.key as keyof CheckList] || '';
+      let valB: any = b[sortViajes.key as keyof CheckList] || '';
+      if (sortViajes.key === 'salida' || sortViajes.key === 'retorno') {
+        valA = parseInt(valA.replace('%', '') || '0');
+        valB = parseInt(valB.replace('%', '') || '0');
       }
+      if (valA < valB) return sortViajes.direction === 'asc' ? -1 : 1;
+      if (valA > valB) return sortViajes.direction === 'asc' ? 1 : -1;
       return (b.fecha || '').localeCompare(a.fecha || '');
     });
-  }, [tabFilteredCheckLists, searchTerm, startDate, endDate, selectedContractor, selectedPlateFilter, sortConfig]);
+  }, [checkLists, filters, sortViajes]);
 
-  // Filtrado de datos Novedades
-  const filteredNovedades = useMemo(() => {
-    const startObj = startDate ? new Date(startDate) : null;
+  // Único useMemo para novedades filtradas
+  const novedadesFiltradas = useMemo(() => {
+    const startObj = filters.desde ? new Date(filters.desde) : null;
     if (startObj) startObj.setHours(0, 0, 0, 0);
-    const endObj = endDate ? new Date(endDate) : null;
+    const endObj = filters.hasta ? new Date(filters.hasta) : null;
     if (endObj) endObj.setHours(0, 0, 0, 0);
-    const searchLower = searchTerm.toLowerCase();
+    const searchLower = filters.busqueda.toLowerCase();
 
     return novedades.filter(item => {
-      // Filtro CD tab
-      if (activeTab === 'ARENOSA' && !item.cd.toUpperCase().includes('ARENOSA')) return false;
-      if (activeTab === 'GALAPA' && !item.cd.toUpperCase().includes('GALAPA')) return false;
-
-      // Filtro solo críticas
-      if (onlyCritical && !item.critico) return false;
-
-      // Ocultar comentarios sin contenido
-      if (hideSimpleComments && item.isComentario) return false;
-
-      // Filtros de categoría y placa
-      if (selectedCategory && item.categoria !== selectedCategory) return false;
-      if (selectedPlateFilter && normalizePlate(item.placa) !== normalizePlate(selectedPlateFilter)) return false;
-
-      // Filtro contratista / transportadora
-      if (selectedContractor && !item.transportadora.toLowerCase().includes(selectedContractor.toLowerCase())) return false;
-
-      // Búsqueda
-      const matchesSearch = searchTerm === '' ||
-        normalizePlate(item.placa).includes(normalizePlate(searchTerm)) ||
-        item.conductor.toLowerCase().includes(searchLower) ||
-        item.transportadora.toLowerCase().includes(searchLower) ||
-        item.pregunta.toLowerCase().includes(searchLower) ||
-        item.respuesta.toLowerCase().includes(searchLower);
-
-      if (!matchesSearch) return false;
+      // Filtro CD contra source
+      if (filters.cds.length > 0) {
+        if (!filters.cds.includes(item.source || '')) return false;
+      }
+      // Solo críticas
+      if (filters.soloCriticas && !item.critico) return false;
+      // Ocultar comentarios simples
+      if (filters.ocultarComentariosSimples && item.isComentario) return false;
+      // Categorías
+      if (filters.categorias.length > 0 && !filters.categorias.includes(item.categoria)) return false;
+      // Tipos
+      if (filters.tipos.length > 0 && !filters.tipos.includes(item.tipo)) return false;
+      // Placas
+      if (filters.placas.length > 0 && !filters.placas.includes(normalizePlate(item.placa))) return false;
+      // Transportadoras
+      if (filters.transportadoras.length > 0 && !filters.transportadoras.includes(item.transportadora)) return false;
+      // Conductores
+      if (filters.conductores.length > 0 && !filters.conductores.includes(item.conductor)) return false;
 
       // Fechas
       if (startObj || endObj) {
-        if (!item.fechaIso) return false;
-        const itemDate = new Date(item.fechaIso);
+        if (!item.fecha) return false;
+        const itemDate = new Date(item.fecha);
         itemDate.setHours(0, 0, 0, 0);
         if (startObj && itemDate < startObj) return false;
         if (endObj && itemDate > endObj) return false;
       }
 
+      // Búsqueda
+      if (filters.busqueda) {
+        const matches = normalizePlate(item.placa).includes(normalizePlate(searchLower)) ||
+          item.conductor.toLowerCase().includes(searchLower) ||
+          item.transportadora.toLowerCase().includes(searchLower) ||
+          item.pregunta.toLowerCase().includes(searchLower) ||
+          item.respuesta.toLowerCase().includes(searchLower) ||
+          item.categoria.toLowerCase().includes(searchLower) ||
+          (item.codigoCd || '').toLowerCase().includes(searchLower) ||
+          (item.cd || '').toLowerCase().includes(searchLower);
+        if (!matches) return false;
+      }
       return true;
-    }).sort((a, b) => (b.fechaHora || '').localeCompare(a.fechaHora || ''));
-  }, [novedades, activeTab, onlyCritical, hideSimpleComments, selectedCategory, selectedPlateFilter, selectedContractor, searchTerm, startDate, endDate]);
+    }).sort((a, b) => {
+      let valA: any = a[sortNovedades.key as keyof NovedadCheckList] || '';
+      let valB: any = b[sortNovedades.key as keyof NovedadCheckList] || '';
+      if (valA < valB) return sortNovedades.direction === 'asc' ? -1 : 1;
+      if (valA > valB) return sortNovedades.direction === 'asc' ? 1 : -1;
+      return (b.timestamp || 0) - (a.timestamp || 0);
+    });
+  }, [novedades, filters, sortNovedades]);
 
-  const handleSort = (key: string) => {
-    setSortConfig(prev => ({
+  // Listas con conteos en cascada para dropdowns y filtros
+  const availableContractors = useMemo(() => {
+    const counts: Record<string, number> = {};
+    viajesFiltrados.forEach(v => {
+      const c = v.contratista || 'GENERAL';
+      counts[c] = (counts[c] || 0) + 1;
+    });
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  }, [viajesFiltrados]);
+
+  const availableCategories = useMemo(() => {
+    const counts: Record<string, number> = {};
+    novedadesFiltradas.forEach(n => {
+      const cat = n.categoria || 'GENERAL';
+      counts[cat] = (counts[cat] || 0) + 1;
+    });
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  }, [novedadesFiltradas]);
+
+  const handleSortViajes = (key: string) => {
+    setSortViajes(prev => ({
       key,
       direction: prev.key === key && prev.direction === 'desc' ? 'asc' : 'desc'
     }));
     setCurrentPage(1);
   };
 
-  const SortIcon = ({ column }: { column: string }) => {
-    if (sortConfig.key !== column) return <ArrowUpDown size={14} className="opacity-40" />;
-    return sortConfig.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />;
+  const handleSortNovedades = (key: string) => {
+    setSortNovedades(prev => ({
+      key,
+      direction: prev.key === key && prev.direction === 'desc' ? 'asc' : 'desc'
+    }));
+    setCurrentPage(1);
   };
 
-  // Estadísticas Adherencia
+  const SortIconViajes = ({ column }: { column: string }) => {
+    if (sortViajes.key !== column) return <ArrowUpDown size={14} className="opacity-40" />;
+    return sortViajes.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />;
+  };
+
+  const SortIconNovedades = ({ column }: { column: string }) => {
+    if (sortNovedades.key !== column) return <ArrowUpDown size={14} className="opacity-40" />;
+    return sortNovedades.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />;
+  };
+
+  // Estadísticas Adherencia estrictamente desde viajesFiltrados
   const adherenciaStats = useMemo(() => {
-    let total = filteredAdherencia.length;
+    let total = viajesFiltrados.length;
     let salidas100 = 0;
     let retornos100 = 0;
     let sinSalida = 0;
 
     const weeklyMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
-    const monthlyMap: Record<string, { total: number, salida100: number, retorno100: number, year: number, monthNum: number }> = {};
+    const monthlyMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
     const dailyMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
     const contractorMap: Record<string, { total: number, salida100: number, retorno100: number }> = {};
     const plateNoSalidaMap: Record<string, { count: number, total: number }> = {};
 
-    filteredAdherencia.forEach(d => {
+    viajesFiltrados.forEach(d => {
       const isSalida = d.salida === '100%';
       const isRetorno = d.retorno === '100%';
 
       if (isSalida) salidas100++;
       else sinSalida++;
-
       if (isRetorno) retornos100++;
 
-      // Contratista
       const cont = d.contratista || 'GENERAL';
       if (!contractorMap[cont]) contractorMap[cont] = { total: 0, salida100: 0, retorno100: 0 };
       contractorMap[cont].total++;
       if (isSalida) contractorMap[cont].salida100++;
       if (isRetorno) contractorMap[cont].retorno100++;
 
-      // Placa sin salida
       const placa = d.vehiculo || 'S/P';
       if (!plateNoSalidaMap[placa]) plateNoSalidaMap[placa] = { count: 0, total: 0 };
       plateNoSalidaMap[placa].total++;
       if (!isSalida) plateNoSalidaMap[placa].count++;
 
-      // Semana (últimas 12)
       const week = d.semana ? `S${d.semana}` : 'N/A';
       if (!weeklyMap[week]) weeklyMap[week] = { total: 0, salida100: 0, retorno100: 0 };
       weeklyMap[week].total++;
       if (isSalida) weeklyMap[week].salida100++;
       if (isRetorno) weeklyMap[week].retorno100++;
 
-      // Mensual y Diario
       if (d.fecha) {
         const parts = d.fecha.split('-');
         if (parts.length === 3) {
@@ -234,11 +293,10 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           const m = parseInt(parts[1], 10);
           if (!isNaN(y) && !isNaN(m) && m >= 1 && m <= 12) {
             const monthsNames = ['DIC', 'ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
-            // Para ordenamiento correcto YYYY-MM
             const keyMonth = `${y}-${String(m).padStart(2, '0')}`;
             const labelMonth = `${monthsNames[m]} ${String(y).slice(-2)}`;
             if (!monthlyMap[keyMonth]) {
-              monthlyMap[keyMonth] = { total: 0, salida100: 0, retorno100: 0, year: y, monthNum: m };
+              monthlyMap[keyMonth] = { total: 0, salida100: 0, retorno100: 0 };
             }
             monthlyMap[keyMonth].total++;
             if (isSalida) monthlyMap[keyMonth].salida100++;
@@ -246,7 +304,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           }
         }
 
-        // Diario (últimos 31 días)
         const dayKey = d.fecha;
         if (!dailyMap[dayKey]) dailyMap[dayKey] = { total: 0, salida100: 0, retorno100: 0 };
         dailyMap[dayKey].total++;
@@ -255,7 +312,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       }
     });
 
-    // Top 8 placas sin salida
     const topPlacasSinSalida = Object.entries(plateNoSalidaMap)
       .map(([plate, data]) => ({
         plate,
@@ -267,7 +323,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       .sort((a, b) => b.count - a.count || b.ratio - a.ratio)
       .slice(0, 8);
 
-    // Semanal (últimas 12)
     const weeklyChart = Object.entries(weeklyMap)
       .map(([week, vals]) => ({
         name: week,
@@ -276,7 +331,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       }))
       .slice(-12);
 
-    // Mensual ordenado cronológicamente (últimos 12)
     const monthlyChart = Object.entries(monthlyMap)
       .sort(([keyA], [keyB]) => keyA.localeCompare(keyB))
       .map(([key, vals]) => {
@@ -292,7 +346,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       })
       .slice(-12);
 
-    // Diario (últimos 31 días ordenados)
     const dailyChart = Object.entries(dailyMap)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, vals]) => {
@@ -300,13 +353,13 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
         const label = parts.length === 3 ? `${parts[2]}/${parts[1]}` : date;
         return {
           name: label,
+          dateRaw: date,
           Salida: vals.total > 0 ? Math.round((vals.salida100 / vals.total) * 100) : 0,
           Retorno: vals.total > 0 ? Math.round((vals.retorno100 / vals.total) * 100) : 0
         };
       })
       .slice(-31);
 
-    // Contratistas bar data
     const contractorBars = Object.entries(contractorMap)
       .map(([name, vals]) => ({
         name: name.length > 15 ? name.slice(0, 15) + '...' : name,
@@ -333,38 +386,29 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       contractorBars,
       topPlacasSinSalida
     };
-  }, [filteredAdherencia]);
+  }, [viajesFiltrados]);
 
-  // Estadísticas Novedades
+  // Estadísticas Novedades estrictamente desde novedadesFiltradas
   const novedadesStats = useMemo(() => {
-    let total = filteredNovedades.length;
+    let total = novedadesFiltradas.length;
     let criticas = 0;
     const placasSet = new Set<string>();
     let comentariosCount = 0;
 
     const catMap: Record<string, number> = {};
     const plateNovMap: Record<string, { total: number, critico: number }> = {};
-    const weeklyNovMap: Record<string, { criticas: number, noCriticas: number, comentarios: number }> = {};
-    const monthlyNovMap: Record<string, { criticas: number, noCriticas: number, comentarios: number }> = {};
 
-    filteredNovedades.forEach(n => {
+    novedadesFiltradas.forEach(n => {
       placasSet.add(n.placa);
       if (n.critico) criticas++;
       if (n.isComentario) comentariosCount++;
 
-      // Categorías
       const cat = n.categoria || 'GENERAL';
       catMap[cat] = (catMap[cat] || 0) + 1;
 
-      // Placas con novedad
       if (!plateNovMap[n.placa]) plateNovMap[n.placa] = { total: 0, critico: 0 };
       plateNovMap[n.placa].total++;
       if (n.critico) plateNovMap[n.placa].critico++;
-
-      // Semanal (últimas 12)
-      // Agrupar por semana iso aproximada o fecha
-      const weekKey = 'Semana'; // Se puede derivar si existe
-      // Simplificado por fecha
     });
 
     const topPlacasNovedades = Object.entries(plateNovMap)
@@ -388,7 +432,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       topPlacasNovedades,
       categoriaBars
     };
-  }, [filteredNovedades]);
+  }, [novedadesFiltradas]);
 
   const getSemaforoColor = (prc: number) => {
     if (prc === 100) return 'text-emerald-600 bg-emerald-50 border-emerald-200';
@@ -396,11 +440,77 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     return 'text-rose-600 bg-rose-50 border-rose-200';
   };
 
-  const totalPagesAdherencia = Math.ceil(filteredAdherencia.length / itemsPerPage);
-  const paginatedAdherencia = filteredAdherencia.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const totalPagesAdherencia = Math.ceil(viajesFiltrados.length / itemsPerPage);
+  const paginatedAdherencia = viajesFiltrados.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
-  const totalPagesNovedades = Math.ceil(filteredNovedades.length / itemsPerPage);
-  const paginatedNovedades = filteredNovedades.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const totalPagesNovedades = Math.ceil(novedadesFiltradas.length / itemsPerPage);
+  const paginatedNovedades = novedadesFiltradas.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+
+  // Barra de filtros activos
+  const activeFilterChips = useMemo(() => {
+    const chips: { key: string, label: string, onRemove: () => void }[] = [];
+    filters.cds.forEach(c => chips.push({
+      key: `cd-${c}`,
+      label: `CD: ${c === 'ARENOSA' ? 'La Arenosa (AV74)' : 'Galapa (AV76)'}`,
+      onRemove: () => setFilters(prev => ({ ...prev, cds: prev.cds.filter(x => x !== c) }))
+    }));
+    if (filters.desde) chips.push({
+      key: 'desde', label: `Desde: ${filters.desde}`,
+      onRemove: () => setFilters(prev => ({ ...prev, desde: '' }))
+    });
+    if (filters.hasta) chips.push({
+      key: 'hasta', label: `Hasta: ${filters.hasta}`,
+      onRemove: () => setFilters(prev => ({ ...prev, hasta: '' }))
+    });
+    filters.contratistas.forEach(c => chips.push({
+      key: `cont-${c}`, label: `Contratista: ${c}`,
+      onRemove: () => toggleFilter('contratistas', c)
+    }));
+    filters.transportadoras.forEach(t => chips.push({
+      key: `trans-${t}`, label: `Transportadora: ${t}`,
+      onRemove: () => toggleFilter('transportadoras', t)
+    }));
+    filters.placas.forEach(p => chips.push({
+      key: `placa-${p}`, label: `Placa: ${p}`,
+      onRemove: () => toggleFilter('placas', p)
+    }));
+    filters.conductores.forEach(cond => chips.push({
+      key: `cond-${cond}`, label: `Conductor: ${cond}`,
+      onRemove: () => toggleFilter('conductores', cond)
+    }));
+    filters.categorias.forEach(cat => chips.push({
+      key: `cat-${cat}`, label: `Categoría: ${cat}`,
+      onRemove: () => toggleFilter('categorias', cat)
+    }));
+    if (filters.busqueda) chips.push({
+      key: 'busqueda', label: `Búsqueda: "${filters.busqueda}"`,
+      onRemove: () => setFilters(prev => ({ ...prev, busqueda: '' }))
+    });
+    if (filters.soloCriticas) chips.push({
+      key: 'criticas', label: 'Solo críticas',
+      onRemove: () => setFilters(prev => ({ ...prev, soloCriticas: false }))
+    });
+    return chips;
+  }, [filters]);
+
+  const clearAllFilters = () => {
+    setFilters({
+      cds: [],
+      desde: '',
+      hasta: '',
+      contratistas: [],
+      transportadoras: [],
+      placas: [],
+      conductores: [],
+      estados: [],
+      categorias: [],
+      tipos: [],
+      soloCriticas: false,
+      ocultarComentariosSimples: true,
+      busqueda: ''
+    });
+    setCurrentPage(1);
+  };
 
   return (
     <div className="flex flex-col h-full bg-slate-50 text-slate-800 font-sans">
@@ -408,19 +518,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       <div className="bg-white border-b border-slate-200 px-6 py-5 sticky top-0 z-20 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-2xl font-black text-slate-900 tracking-tight">Check List de Vehículos</h2>
-              <a 
-                href={`https://docs.google.com/spreadsheets/d/${CHECKLIST_NEW_DOC_ID}/edit`} 
-                target="_blank" 
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition shadow-xs"
-                title="Abrir hoja de cálculo en Google Sheets"
-              >
-                <ExternalLink size={14} /> 
-                <span>Ver Hoja</span>
-              </a>
-            </div>
+            <h2 className="text-2xl font-black text-slate-900 tracking-tight">Check List de Vehículos</h2>
             <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mt-1">
               Seguimiento operativo de adherencia al preoperacional y registro de novedades
             </p>
@@ -449,7 +547,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                 }`}
               >
                 <ShieldAlert size={16} />
-                Novedades ({novedades.length})
+                Novedades ({novedadesFiltradas.length})
               </button>
             </div>
 
@@ -471,68 +569,68 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1">Centro:</span>
             <button
-              onClick={() => { setActiveTab('ALL'); setCurrentPage(1); }}
+              onClick={() => setCdFilter(null)}
               className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
-                activeTab === 'ALL' ? 'bg-slate-900 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                filters.cds.length === 0 ? 'bg-slate-900 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
               Ambos CD
             </button>
             <button
-              onClick={() => { setActiveTab('GALAPA'); setCurrentPage(1); }}
+              onClick={() => setCdFilter('GALAPA')}
               className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
-                activeTab === 'GALAPA' ? 'bg-sky-500 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                filters.cds.includes('GALAPA') ? 'bg-sky-500 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              Galapa
+              Galapa (AV76)
             </button>
             <button
-              onClick={() => { setActiveTab('ARENOSA'); setCurrentPage(1); }}
+              onClick={() => setCdFilter('ARENOSA')}
               className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition ${
-                activeTab === 'ARENOSA' ? 'bg-sky-500 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                filters.cds.includes('ARENOSA') ? 'bg-sky-500 text-white shadow' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              La Arenosa
+              La Arenosa (AV74)
             </button>
 
-            {/* Filtros específicos según vista */}
+            {/* Filtros desplegables secundarios con conteo */}
             {subView === 'ADHERENCIA' ? (
               <select
-                value={selectedContractor}
-                onChange={e => { setSelectedContractor(e.target.value); setCurrentPage(1); }}
+                value={filters.contratistas[0] || ''}
+                onChange={e => {
+                  const val = e.target.value;
+                  setFilters(prev => ({ ...prev, contratistas: val ? [val] : [] }));
+                  setCurrentPage(1);
+                }}
                 className="bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl px-3 py-2 outline-none cursor-pointer"
               >
-                <option value="">Todos los contratistas</option>
-                {contractors.map(c => <option key={c} value={c}>{c}</option>)}
+                <option value="">Todos los contratistas ({availableContractors.reduce((acc, x) => acc + x[1], 0)})</option>
+                {availableContractors.map(([c, cnt]) => <option key={c} value={c}>{c} ({cnt})</option>)}
               </select>
             ) : (
               <select
-                value={selectedCategory}
-                onChange={e => { setSelectedCategory(e.target.value); setCurrentPage(1); }}
+                value={filters.categorias[0] || ''}
+                onChange={e => {
+                  const val = e.target.value;
+                  setFilters(prev => ({ ...prev, categorias: val ? [val] : [] }));
+                  setCurrentPage(1);
+                }}
                 className="bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl px-3 py-2 outline-none cursor-pointer"
               >
-                <option value="">Todas las categorías</option>
-                {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                <option value="">Todas las categorías ({availableCategories.reduce((acc, x) => acc + x[1], 0)})</option>
+                {availableCategories.map(([cat, cnt]) => <option key={cat} value={cat}>{cat} ({cnt})</option>)}
               </select>
-            )}
-
-            {selectedPlateFilter && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-xs font-bold">
-                Placa: {selectedPlateFilter}
-                <button onClick={() => setSelectedPlateFilter('')} className="hover:text-red-500 font-bold ml-1">×</button>
-              </span>
             )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            {/* Controles de Novedades específicos */}
             {subView === 'NOVEDADES' && (
               <div className="flex items-center gap-4 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={onlyCritical}
-                    onChange={e => setOnlyCritical(e.target.checked)}
+                    checked={filters.soloCriticas}
+                    onChange={e => setFilters(prev => ({ ...prev, soloCriticas: e.target.checked }))}
                     className="rounded text-sky-500 focus:ring-sky-400 w-4 h-4"
                   />
                   Solo críticas
@@ -540,8 +638,8 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer border-l border-slate-300 pl-3">
                   <input
                     type="checkbox"
-                    checked={hideSimpleComments}
-                    onChange={e => setHideSimpleComments(e.target.checked)}
+                    checked={filters.ocultarComentariosSimples}
+                    onChange={e => setFilters(prev => ({ ...prev, ocultarComentariosSimples: e.target.checked }))}
                     className="rounded text-sky-500 focus:ring-sky-400 w-4 h-4"
                   />
                   Ocultar comentarios simples
@@ -554,15 +652,15 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               <span className="font-bold text-slate-500">Desde:</span>
               <input
                 type="date"
-                value={startDate}
-                onChange={e => { setStartDate(e.target.value); setCurrentPage(1); }}
+                value={filters.desde}
+                onChange={e => { setFilters(prev => ({ ...prev, desde: e.target.value })); setCurrentPage(1); }}
                 className="bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none font-medium"
               />
               <span className="font-bold text-slate-500 ml-1">Hasta:</span>
               <input
                 type="date"
-                value={endDate}
-                onChange={e => { setEndDate(e.target.value); setCurrentPage(1); }}
+                value={filters.hasta}
+                onChange={e => { setFilters(prev => ({ ...prev, hasta: e.target.value })); setCurrentPage(1); }}
                 className="bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none font-medium"
               />
             </div>
@@ -573,30 +671,37 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               <input
                 type="text"
                 placeholder={subView === 'ADHERENCIA' ? "Buscar placa, conductor..." : "Buscar placa, novedad, respuesta..."}
-                value={searchTerm}
-                onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                value={filters.busqueda}
+                onChange={e => { setFilters(prev => ({ ...prev, busqueda: e.target.value })); setCurrentPage(1); }}
                 className="pl-9 pr-4 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:bg-white focus:border-sky-500 w-64 shadow-inner"
               />
             </div>
 
-            {(startDate || endDate || selectedContractor || selectedCategory || selectedPlateFilter || searchTerm) && (
+            {activeFilterChips.length > 0 && (
               <button
-                onClick={() => {
-                  setStartDate('');
-                  setEndDate('');
-                  setSelectedContractor('');
-                  setSelectedCategory('');
-                  setSelectedPlateFilter('');
-                  setSearchTerm('');
-                  setCurrentPage(1);
-                }}
+                onClick={clearAllFilters}
                 className="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold transition"
               >
-                Limpiar
+                Limpiar todo
               </button>
             )}
           </div>
         </div>
+
+        {/* Barra de filtros activos */}
+        {activeFilterChips.length > 0 && (
+          <div className="mt-3 flex items-center gap-2 flex-wrap pt-3 border-t border-slate-100">
+            <span className="text-[10px] font-black uppercase text-slate-400">Filtros activos:</span>
+            {activeFilterChips.map(chip => (
+              <span key={chip.key} className="inline-flex items-center gap-1.5 px-3 py-1 bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-xs font-bold">
+                {chip.label}
+                <button onClick={chip.onRemove} className="hover:text-red-500 font-bold ml-1">
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Contenido Principal */}
@@ -727,23 +832,34 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
 
             {/* Tendencia Diaria y Contratistas */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Tendencia Diaria (31 días) */}
+              {/* Tendencia Diaria (31 días) con clic cruzado */}
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Clock size={16} className="text-sky-500" />
-                  Tendencia Diaria (Últimos 31 Días)
+                  Tendencia Diaria (Últimos 31 Días) - Clic para filtrar fecha
                 </h3>
                 <div className="h-64">
                   {adherenciaStats.dailyChart.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={adherenciaStats.dailyChart}>
+                      <LineChart 
+                        data={adherenciaStats.dailyChart}
+                        onClick={(e: any) => {
+                          if (e && e.activePayload && e.activePayload.length > 0) {
+                            const dateVal = e.activePayload[0].payload.dateRaw;
+                            if (dateVal) {
+                              setFilters(prev => ({ ...prev, desde: dateVal, hasta: dateVal }));
+                              setCurrentPage(1);
+                            }
+                          }
+                        }}
+                      >
                         <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
                         <XAxis dataKey="name" tick={{fontSize: 9, fill: '#64748B'}} />
                         <YAxis domain={[0, 105]} tick={{fontSize: 10, fill: '#64748B'}} unit="%" />
                         <Tooltip formatter={(v: any) => [`${v}%`]} />
                         <Legend wrapperStyle={{fontSize: '11px'}} />
-                        <Line type="monotone" dataKey="Salida" stroke="#60A5FA" strokeWidth={2.5} dot={false} />
-                        <Line type="monotone" dataKey="Retorno" stroke="#34D399" strokeWidth={2.5} dot={false} />
+                        <Line type="monotone" dataKey="Salida" stroke="#60A5FA" strokeWidth={2.5} dot={{cursor: 'pointer', r: 4}} />
+                        <Line type="monotone" dataKey="Retorno" stroke="#34D399" strokeWidth={2.5} dot={{cursor: 'pointer', r: 4}} />
                         <Line type="monotone" dataKey={() => 100} stroke="#F59E0B" strokeDasharray="3 3" strokeWidth={1.5} name="Meta" dot={false} />
                       </LineChart>
                     </ResponsiveContainer>
@@ -753,16 +869,22 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                 </div>
               </div>
 
-              {/* Adherencia por Contratista */}
+              {/* Adherencia por Contratista (con clic cruzado) */}
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Building2 size={16} className="text-sky-500" />
-                  Adherencia por Contratista
+                  Adherencia por Contratista (Clic para filtrar)
                 </h3>
                 <div className="space-y-3 max-h-64 overflow-y-auto pr-2">
                   {adherenciaStats.contractorBars.length > 0 ? (
                     adherenciaStats.contractorBars.map(c => (
-                      <div key={c.fullName} className="space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <div 
+                        key={c.fullName} 
+                        onClick={() => toggleFilter('contratistas', c.fullName)}
+                        className={`space-y-1 p-3 rounded-xl border cursor-pointer transition ${
+                          filters.contratistas.includes(c.fullName) ? 'bg-sky-50 border-sky-300 shadow-xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
                         <div className="flex justify-between text-xs font-bold">
                           <span className="text-slate-800">{c.fullName}</span>
                           <span className="text-slate-500">{c.total} viajes</span>
@@ -798,15 +920,17 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
             <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
               <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                 <AlertTriangle size={16} className="text-rose-500" />
-                Top 8 Placas que Más Salen sin Checklist
+                Top 8 Placas que Más Salen sin Checklist (Clic para filtrar)
               </h3>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
                 {adherenciaStats.topPlacasSinSalida.length > 0 ? (
                   adherenciaStats.topPlacasSinSalida.map(p => (
                     <div 
                       key={p.plate} 
-                      onClick={() => setSelectedPlateFilter(p.plate)}
-                      className="bg-rose-50/60 border border-rose-200 p-3 rounded-xl text-center cursor-pointer hover:bg-rose-100 transition shadow-xs"
+                      onClick={() => toggleFilter('placas', p.plate)}
+                      className={`p-3 rounded-xl text-center cursor-pointer transition shadow-xs border ${
+                        filters.placas.includes(p.plate) ? 'bg-rose-100 border-rose-400 font-bold' : 'bg-rose-50/60 border-rose-200 hover:bg-rose-100'
+                      }`}
                       title="Clic para filtrar tabla"
                     >
                       <p className="text-xs font-black text-slate-900">{p.plate}</p>
@@ -826,25 +950,31 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
               <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest">
-                  Detalle de Viajes y Adherencia ({filteredAdherencia.length})
+                  Detalle de Viajes y Adherencia ({viajesFiltrados.length})
                 </h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-black uppercase tracking-wider">
-                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSort('fecha')}>
-                        <div className="flex items-center gap-1.5">Fecha <SortIcon column="fecha" /></div>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortViajes('fecha')}>
+                        <div className="flex items-center gap-1.5">Fecha <SortIconViajes column="fecha" /></div>
                       </th>
                       <th className="px-6 py-3">CD</th>
-                      <th className="px-6 py-3">Placa</th>
-                      <th className="px-6 py-3">Contratista</th>
-                      <th className="px-6 py-3">Conductor</th>
-                      <th className="px-6 py-3 text-center cursor-pointer hover:text-sky-600" onClick={() => handleSort('salida')}>
-                        <div className="flex items-center justify-center gap-1.5">Salida <SortIcon column="salida" /></div>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortViajes('vehiculo')}>
+                        <div className="flex items-center gap-1.5">Placa <SortIconViajes column="vehiculo" /></div>
                       </th>
-                      <th className="px-6 py-3 text-center cursor-pointer hover:text-sky-600" onClick={() => handleSort('retorno')}>
-                        <div className="flex items-center justify-center gap-1.5">Retorno <SortIcon column="retorno" /></div>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortViajes('contratista')}>
+                        <div className="flex items-center gap-1.5">Contratista <SortIconViajes column="contratista" /></div>
+                      </th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortViajes('conductor')}>
+                        <div className="flex items-center gap-1.5">Conductor <SortIconViajes column="conductor" /></div>
+                      </th>
+                      <th className="px-6 py-3 text-center cursor-pointer hover:text-sky-600" onClick={() => handleSortViajes('salida')}>
+                        <div className="flex items-center justify-center gap-1.5">Salida <SortIconViajes column="salida" /></div>
+                      </th>
+                      <th className="px-6 py-3 text-center cursor-pointer hover:text-sky-600" onClick={() => handleSortViajes('retorno')}>
+                        <div className="flex items-center justify-center gap-1.5">Retorno <SortIconViajes column="retorno" /></div>
                       </th>
                     </tr>
                   </thead>
@@ -856,14 +986,24 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                           <td className="px-6 py-3 font-semibold text-slate-700">{item.cd || '—'}</td>
                           <td className="px-6 py-3">
                             <span 
-                              onClick={() => setSelectedPlateFilter(item.vehiculo)}
+                              onClick={() => toggleFilter('placas', item.vehiculo)}
                               className="font-black text-sky-600 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-100 cursor-pointer hover:bg-sky-100"
                             >
                               {item.vehiculo}
                             </span>
                           </td>
-                          <td className="px-6 py-3 font-semibold text-slate-600">{item.contratista}</td>
-                          <td className="px-6 py-3 font-medium text-slate-700 uppercase">{item.conductor}</td>
+                          <td 
+                            onClick={() => toggleFilter('contratistas', item.contratista)}
+                            className="px-6 py-3 font-semibold text-slate-600 cursor-pointer hover:text-sky-600"
+                          >
+                            {item.contratista}
+                          </td>
+                          <td 
+                            onClick={() => item.conductor && item.conductor !== 'Sin checklist' && toggleFilter('conductores', item.conductor)}
+                            className="px-6 py-3 font-medium text-slate-700 uppercase cursor-pointer hover:text-sky-600"
+                          >
+                            {item.conductor}
+                          </td>
                           <td className="px-6 py-3 text-center">
                             {item.salida === '100%' ? (
                               <span className="inline-block px-3 py-1 bg-emerald-100 text-emerald-800 rounded-lg font-black text-[10px] tracking-wider uppercase">
@@ -902,7 +1042,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               {totalPagesAdherencia > 1 && (
                 <div className="bg-slate-50 px-6 py-3 flex items-center justify-between border-t border-slate-200 text-xs">
                   <span className="font-bold text-slate-500">
-                    Mostrando página {currentPage} de {totalPagesAdherencia} ({filteredAdherencia.length} registros)
+                    Mostrando página {currentPage} de {totalPagesAdherencia} ({viajesFiltrados.length} registros)
                   </span>
                   <div className="flex gap-2">
                     <button 
@@ -971,21 +1111,31 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
 
             {/* Gráficas Novedades: Categorías y Top Placas */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Novedades por Categoría */}
+              {/* Novedades por Categoría (con clic cruzado) */}
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Filter size={16} className="text-sky-500" />
-                  Novedades por Categoría
+                  Novedades por Categoría (Clic para filtrar)
                 </h3>
                 <div className="h-72">
                   {novedadesStats.categoriaBars.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={novedadesStats.categoriaBars} layout="vertical" margin={{ left: 20 }}>
+                      <BarChart 
+                        data={novedadesStats.categoriaBars} 
+                        layout="vertical" 
+                        margin={{ left: 20 }}
+                        onClick={(e: any) => {
+                          if (e && e.activePayload && e.activePayload.length > 0) {
+                            const cat = e.activePayload[0].payload.name;
+                            if (cat) toggleFilter('categorias', cat);
+                          }
+                        }}
+                      >
                         <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
                         <XAxis type="number" tick={{fontSize: 10, fill: '#64748B'}} />
                         <YAxis dataKey="name" type="category" tick={{fontSize: 10, fill: '#64748B'}} width={90} />
                         <Tooltip />
-                        <Bar dataKey="count" fill="#FCD34D" radius={[0, 4, 4, 0]} barSize={14}>
+                        <Bar dataKey="count" fill="#FCD34D" radius={[0, 4, 4, 0]} barSize={14} cursor="pointer">
                           <LabelList dataKey="count" position="right" style={{fontSize: '10px', fontWeight: 'bold', fill: '#1e293b'}} />
                         </Bar>
                       </BarChart>
@@ -1000,15 +1150,17 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Truck size={16} className="text-rose-500" />
-                  Top 8 Placas con Más Novedades (Críticas en Rojo)
+                  Top 8 Placas con Más Novedades (Clic para filtrar)
                 </h3>
                 <div className="space-y-3 max-h-72 overflow-y-auto pr-2">
                   {novedadesStats.topPlacasNovedades.length > 0 ? (
                     novedadesStats.topPlacasNovedades.map(p => (
                       <div 
                         key={p.plate} 
-                        onClick={() => setSelectedPlateFilter(p.plate)}
-                        className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-200 cursor-pointer transition"
+                        onClick={() => toggleFilter('placas', p.plate)}
+                        className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition ${
+                          filters.placas.includes(p.plate) ? 'bg-sky-50 border-sky-300 shadow-xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                        }`}
                       >
                         <div className="flex items-center gap-3">
                           <span className="font-black text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-xs">
@@ -1036,33 +1188,41 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
               <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest">
-                  Registro Detallado de Novedades ({filteredNovedades.length})
+                  Registro Detallado de Novedades ({novedadesFiltradas.length})
                 </h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[10px] font-black uppercase tracking-wider">
-                      <th className="px-6 py-3">Fecha y Hora</th>
-                      <th className="px-6 py-3">Placa / Transportadora</th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('timestamp')}>
+                        <div className="flex items-center gap-1.5">Fecha y Hora <SortIconNovedades column="timestamp" /></div>
+                      </th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('placa')}>
+                        <div className="flex items-center gap-1.5">Placa / Transportadora <SortIconNovedades column="placa" /></div>
+                      </th>
                       <th className="px-6 py-3">CD</th>
-                      <th className="px-6 py-3">Conductor</th>
-                      <th className="px-6 py-3">Tipo</th>
-                      <th className="px-6 py-3">Categoría</th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('conductor')}>
+                        <div className="flex items-center gap-1.5">Conductor <SortIconNovedades column="conductor" /></div>
+                      </th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('tipo')}>
+                        <div className="flex items-center gap-1.5">Tipo <SortIconNovedades column="tipo" /></div>
+                      </th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('categoria')}>
+                        <div className="flex items-center gap-1.5">Categoría <SortIconNovedades column="categoria" /></div>
+                      </th>
                       <th className="px-6 py-3">Pregunta / Respuesta</th>
-                      <th className="px-6 py-3 text-center">Link</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {loadingNovedades ? (
                       <tr>
-                        <td colSpan={8} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                        <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
                           Cargando novedades desde Google Sheets...
                         </td>
                       </tr>
                     ) : paginatedNovedades.length > 0 ? (
                       paginatedNovedades.map(item => {
-                        // Color de categoría según reglas
                         let catBg = 'bg-amber-100 text-amber-800 border-amber-200';
                         if (item.critico) catBg = 'bg-rose-100 text-rose-800 border-rose-200';
                         else if (item.isComentario) catBg = 'bg-indigo-100 text-indigo-800 border-indigo-200';
@@ -1072,18 +1232,34 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                             <td className="px-6 py-3 font-medium text-slate-600 whitespace-nowrap">{item.fechaHora}</td>
                             <td className="px-6 py-3">
                               <span 
-                                onClick={() => setSelectedPlateFilter(item.placa)}
+                                onClick={() => toggleFilter('placas', item.placa)}
                                 className="font-black text-sky-600 bg-sky-50 px-2 py-0.5 rounded-lg border border-sky-100 cursor-pointer hover:bg-sky-100 mr-1.5"
                               >
                                 {item.placa}
                               </span>
-                              <span className="text-slate-500 text-[11px] font-semibold">{item.transportadora}</span>
+                              <span 
+                                onClick={() => item.transportadora && toggleFilter('transportadoras', item.transportadora)}
+                                className="text-slate-500 text-[11px] font-semibold cursor-pointer hover:text-sky-600"
+                              >
+                                {item.transportadora}
+                              </span>
                             </td>
-                            <td className="px-6 py-3 font-semibold text-slate-700">{item.cd}</td>
-                            <td className="px-6 py-3 font-medium text-slate-700 uppercase">{item.conductor}</td>
+                            <td className="px-6 py-3 font-semibold text-slate-700">
+                              {item.cd}
+                              {item.codigoCd && <span className="block text-[10px] text-slate-400 font-normal">{item.codigoCd}</span>}
+                            </td>
+                            <td 
+                              onClick={() => item.conductor && toggleFilter('conductores', item.conductor)}
+                              className="px-6 py-3 font-medium text-slate-700 uppercase cursor-pointer hover:text-sky-600"
+                            >
+                              {item.conductor}
+                            </td>
                             <td className="px-6 py-3 font-bold text-slate-600">{item.tipo}</td>
                             <td className="px-6 py-3">
-                              <span className={`inline-block px-2.5 py-1 rounded-lg font-black text-[10px] uppercase border ${catBg}`}>
+                              <span 
+                                onClick={() => toggleFilter('categorias', item.categoria)}
+                                className={`inline-block px-2.5 py-1 rounded-lg font-black text-[10px] uppercase border cursor-pointer hover:opacity-80 ${catBg}`}
+                              >
                                 {item.categoria} {item.critico && '• CRÍTICO'}
                               </span>
                             </td>
@@ -1091,27 +1267,12 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                               <p className="font-bold text-slate-800 truncate">{item.pregunta}</p>
                               <p className="text-slate-600 italic truncate mt-0.5">{item.respuesta}</p>
                             </td>
-                            <td className="px-6 py-3 text-center">
-                              {item.link ? (
-                                <a 
-                                  href={item.link} 
-                                  target="_blank" 
-                                  rel="noopener noreferrer"
-                                  className="inline-flex p-2 bg-sky-50 text-sky-600 hover:bg-sky-100 rounded-xl transition"
-                                  title="Abrir evidencia / formulario en vecfleet"
-                                >
-                                  <ExternalLink size={14} />
-                                </a>
-                              ) : (
-                                <span className="text-slate-300">—</span>
-                              )}
-                            </td>
                           </tr>
                         );
                       })
                     ) : (
                       <tr>
-                        <td colSpan={8} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                        <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
                           No se encontraron novedades con los filtros seleccionados
                         </td>
                       </tr>
@@ -1123,7 +1284,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               {totalPagesNovedades > 1 && (
                 <div className="bg-slate-50 px-6 py-3 flex items-center justify-between border-t border-slate-200 text-xs">
                   <span className="font-bold text-slate-500">
-                    Mostrando página {currentPage} de {totalPagesNovedades} ({filteredNovedades.length} registros)
+                    Mostrando página {currentPage} de {totalPagesNovedades} ({novedadesFiltradas.length} registros)
                   </span>
                   <div className="flex gap-2">
                     <button 
