@@ -1907,10 +1907,13 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
     const transpIdx = getIdx(['TRANSPORTADORA', 'CONTRATISTA']);
     const condIdx = getIdx(['CONDUCTOR']);
     const tipoIdx = getIdx(['TIPO']);
+    const sistemaIdx = getIdx(['SISTEMA']);
+    const criticidadIdx = getIdx(['CRITICIDAD', 'CRÍTICO']);
+    const plazoIdx = getIdx(['PLAZO']);
     const catIdx = getIdx(['CATEGORÍA', 'CATEGORIA']);
-    const critIdx = getIdx(['CRÍTICO', 'CRITICO']);
     const pregIdx = getIdx(['PREGUNTA']);
     const respIdx = getIdx(['RESPUESTA']);
+    const fuenteIdx = getIdx(['FUENTE']);
 
     const rawRows = rows.slice(1)
       .filter(row => row && (row[placaIdx !== -1 ? placaIdx : 1] !== undefined))
@@ -1922,14 +1925,28 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
         const transportadora = cleanSheetValue(row[transpIdx !== -1 ? transpIdx : 3]);
         const conductor = cleanSheetValue(row[condIdx !== -1 ? condIdx : 4]);
         const tipo = cleanSheetValue(row[tipoIdx !== -1 ? tipoIdx : 5]);
-        const categoria = cleanSheetValue(row[catIdx !== -1 ? catIdx : 6]).toUpperCase();
-        const criticoStr = cleanSheetValue(row[critIdx !== -1 ? critIdx : 7]).toUpperCase();
-        const pregunta = cleanSheetValue(row[pregIdx !== -1 ? pregIdx : 8]);
-        const respuesta = cleanSheetValue(row[respIdx !== -1 ? respIdx : 9]);
+        const sistema = cleanSheetValue(row[sistemaIdx !== -1 ? sistemaIdx : 6]) || 'GENERAL';
+        const criticidadRaw = cleanSheetValue(row[criticidadIdx !== -1 ? criticidadIdx : 7]);
+        const criticidad = parseInt(criticidadRaw, 10);
+        const validCrit = isNaN(criticidad) ? 0 : Math.max(0, Math.min(3, criticidad));
+        const plazo = cleanSheetValue(row[plazoIdx !== -1 ? plazoIdx : 8]) || '—';
+        const categoria = cleanSheetValue(row[catIdx !== -1 ? catIdx : 9]).toUpperCase() || 'GENERAL';
+        const pregunta = cleanSheetValue(row[pregIdx !== -1 ? pregIdx : 10]);
+        const respuesta = cleanSheetValue(row[respIdx !== -1 ? respIdx : 11]);
+        const fuente = cleanSheetValue(row[fuenteIdx !== -1 ? fuenteIdx : 14]) || '—';
 
         const normCd = normalizarCd(cdRaw);
 
-        const isCritico = criticoStr.includes('CRÍTICO') || criticoStr.includes('CRITICO') || criticoStr === '1' || criticoStr === 'SI';
+        let semanaStr = '';
+        try {
+          if (dt.fecha) {
+            const d = new Date(dt.fecha + 'T12:00:00');
+            if (!isNaN(d.getTime())) {
+              semanaStr = String(getWeekNumber(d));
+            }
+          }
+        } catch (e) {}
+
         const isComentario = categoria.includes('COMENTARIO') || categoria === 'ORD' || ['NO', 'OK', 'NA', 'N/A', 'BIEN', 'TODO BIEN', 'TODO EN ORDEN', 'NINGUNO', 'SIN NOVEDAD', 'SIN NOVEDADES', 'NADA'].includes(respuesta.toUpperCase());
 
         return {
@@ -1937,6 +1954,7 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
           fechaHora: dt.fechaHoraFormatted || dtRaw,
           fecha: dt.fecha,
           hora: dt.hora,
+          semana: semanaStr,
           timestamp: dt.timestamp,
           placa,
           cd: normCd.cd,
@@ -1945,10 +1963,13 @@ export const fetchNovedadesCheckListFromSheet = async (): Promise<NovedadCheckLi
           transportadora,
           conductor,
           tipo,
-          categoria: categoria || 'GENERAL',
-          critico: isCritico,
+          sistema,
+          criticidad: validCrit,
+          plazo,
+          categoria,
           pregunta,
           respuesta,
+          fuente,
           isComentario
         };
       });

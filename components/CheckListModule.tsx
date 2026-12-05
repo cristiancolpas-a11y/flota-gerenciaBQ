@@ -3,7 +3,7 @@ import { CheckList, NovedadCheckList } from '../types';
 import { 
   Search, Filter, Calendar, Truck, User, ClipboardList, Clock, Building2, Hash, 
   ChevronLeft, ChevronRight, TrendingUp, Award, AlertCircle, ArrowUpDown, ArrowUp, 
-  ArrowDown, LayoutGrid, AlertTriangle, UserX, XCircle, RefreshCw, CheckCircle2, ShieldAlert, FileText, Check, X 
+  ArrowDown, LayoutGrid, AlertTriangle, UserX, XCircle, RefreshCw, CheckCircle2, ShieldAlert, FileText, Check, X, Sparkles, Tag 
 } from 'lucide-react';
 import { normalizePlate } from '../utils';
 import { 
@@ -26,10 +26,11 @@ interface FilterState {
   transportadoras: string[];
   placas: string[];
   conductores: string[];
-  estados: string[];
+  sistemas: string[];
+  criticidades: number[]; // [1, 2, 3] or subset
   categorias: string[];
   tipos: string[];
-  soloCriticas: boolean;
+  incluirSinNovedad: boolean; // criticidad 0, por defecto false
   ocultarComentariosSimples: boolean;
   busqueda: string;
 }
@@ -45,11 +46,12 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     transportadoras: [],
     placas: [],
     conductores: [],
-    estados: [],
+    sistemas: [],
+    criticidades: [],
     categorias: [],
     tipos: [],
-    soloCriticas: false,
-    ocultarComentariosSimples: true, // activo por defecto
+    incluirSinNovedad: false, // por defecto excluye 0
+    ocultarComentariosSimples: true,
     busqueda: ''
   });
 
@@ -79,9 +81,9 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     return () => { active = false; };
   }, []);
 
-  const toggleFilter = (key: keyof FilterState, val: string) => {
+  const toggleFilter = (key: keyof FilterState, val: any) => {
     setFilters(prev => {
-      const list = (prev[key] as string[]) || [];
+      const list = (prev[key] as any[]) || [];
       const exists = list.includes(val);
       const updated = exists ? list.filter(item => item !== val) : [...list, val];
       return { ...prev, [key]: updated };
@@ -97,7 +99,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     setCurrentPage(1);
   };
 
-  // Único useMemo para viajes filtrados
+  // Viajes filtrados (Adherencia)
   const viajesFiltrados = useMemo(() => {
     const startObj = filters.desde ? new Date(filters.desde) : null;
     if (startObj) startObj.setHours(0, 0, 0, 0);
@@ -106,7 +108,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     const searchLower = filters.busqueda.toLowerCase();
 
     return checkLists.filter(item => {
-      // Filtro CD contra source (ARENOSA / GALAPA)
       if (filters.cds.length > 0) {
         if (!filters.cds.includes(item.source || '')) return false;
       }
@@ -144,7 +145,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     });
   }, [checkLists, filters, sortViajes]);
 
-  // Único useMemo para novedades filtradas
+  // Novedades filtradas
   const novedadesFiltradas = useMemo(() => {
     const startObj = filters.desde ? new Date(filters.desde) : null;
     if (startObj) startObj.setHours(0, 0, 0, 0);
@@ -153,22 +154,31 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     const searchLower = filters.busqueda.toLowerCase();
 
     return novedades.filter(item => {
-      // Filtro CD contra source
       if (filters.cds.length > 0) {
         if (!filters.cds.includes(item.source || '')) return false;
       }
-      // Solo críticas
-      if (filters.soloCriticas && !item.critico) return false;
+
+      // Excluir criticidad 0 a menos que incluirSinNovedad sea true
+      if (item.criticidad === 0 && !filters.incluirSinNovedad) return false;
+
+      // Filtro de criticidades específicas (1, 2, 3, 0)
+      if (filters.criticidades.length > 0 && !filters.criticidades.includes(item.criticidad)) return false;
+
       // Ocultar comentarios simples
       if (filters.ocultarComentariosSimples && item.isComentario) return false;
+
+      // Sistemas
+      if (filters.sistemas.length > 0 && !filters.sistemas.includes(item.sistema)) return false;
+
       // Categorías
       if (filters.categorias.length > 0 && !filters.categorias.includes(item.categoria)) return false;
-      // Tipos
-      if (filters.tipos.length > 0 && !filters.tipos.includes(item.tipo)) return false;
+
       // Placas
       if (filters.placas.length > 0 && !filters.placas.includes(normalizePlate(item.placa))) return false;
+
       // Transportadoras
       if (filters.transportadoras.length > 0 && !filters.transportadoras.includes(item.transportadora)) return false;
+
       // Conductores
       if (filters.conductores.length > 0 && !filters.conductores.includes(item.conductor)) return false;
 
@@ -188,6 +198,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           item.transportadora.toLowerCase().includes(searchLower) ||
           item.pregunta.toLowerCase().includes(searchLower) ||
           item.respuesta.toLowerCase().includes(searchLower) ||
+          item.sistema.toLowerCase().includes(searchLower) ||
           item.categoria.toLowerCase().includes(searchLower) ||
           (item.codigoCd || '').toLowerCase().includes(searchLower) ||
           (item.cd || '').toLowerCase().includes(searchLower);
@@ -203,7 +214,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     });
   }, [novedades, filters, sortNovedades]);
 
-  // Listas con conteos en cascada para dropdowns y filtros
+  // Listas con conteos en cascada
   const availableContractors = useMemo(() => {
     const counts: Record<string, number> = {};
     viajesFiltrados.forEach(v => {
@@ -212,6 +223,15 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     });
     return Object.entries(counts).sort((a, b) => b[1] - a[1]);
   }, [viajesFiltrados]);
+
+  const availableSistemas = useMemo(() => {
+    const counts: Record<string, number> = {};
+    novedadesFiltradas.forEach(n => {
+      const s = n.sistema || 'GENERAL';
+      counts[s] = (counts[s] || 0) + 1;
+    });
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  }, [novedadesFiltradas]);
 
   const availableCategories = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -248,7 +268,13 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     return sortNovedades.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />;
   };
 
-  // Estadísticas Adherencia estrictamente desde viajesFiltrados
+  const getSemaforoColor = (prc: number) => {
+    if (prc === 100) return 'text-emerald-600 bg-emerald-50 border-emerald-200';
+    if (prc >= 90) return 'text-amber-600 bg-amber-50 border-amber-200';
+    return 'text-rose-600 bg-rose-50 border-rose-200';
+  };
+
+  // Estadísticas Adherencia
   const adherenciaStats = useMemo(() => {
     let total = viajesFiltrados.length;
     let salidas100 = 0;
@@ -294,7 +320,6 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           if (!isNaN(y) && !isNaN(m) && m >= 1 && m <= 12) {
             const monthsNames = ['DIC', 'ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
             const keyMonth = `${y}-${String(m).padStart(2, '0')}`;
-            const labelMonth = `${monthsNames[m]} ${String(y).slice(-2)}`;
             if (!monthlyMap[keyMonth]) {
               monthlyMap[keyMonth] = { total: 0, salida100: 0, retorno100: 0 };
             }
@@ -388,57 +413,108 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
     };
   }, [viajesFiltrados]);
 
-  // Estadísticas Novedades estrictamente desde novedadesFiltradas
+  // Estadísticas Novedades
   const novedadesStats = useMemo(() => {
     let total = novedadesFiltradas.length;
-    let criticas = 0;
+    let crit1 = 0;
+    let crit2 = 0;
+    let crit3 = 0;
     const placasSet = new Set<string>();
-    let comentariosCount = 0;
 
-    const catMap: Record<string, number> = {};
-    const plateNovMap: Record<string, { total: number, critico: number }> = {};
+    const sistemaMap: Record<string, number> = {};
+    const plateNovMap: Record<string, { total: number, crit1: number }> = {};
+    const weeklyNovMap: Record<string, { c1: number, c2: number, c3: number, c0: number }> = {};
+    const monthlyNovMap: Record<string, { c1: number, c2: number, c3: number, c0: number, keyStr: string }> = {};
 
     novedadesFiltradas.forEach(n => {
       placasSet.add(n.placa);
-      if (n.critico) criticas++;
-      if (n.isComentario) comentariosCount++;
+      if (n.criticidad === 1) crit1++;
+      if (n.criticidad === 2) crit2++;
+      if (n.criticidad === 3) crit3++;
 
-      const cat = n.categoria || 'GENERAL';
-      catMap[cat] = (catMap[cat] || 0) + 1;
+      const sis = n.sistema || 'GENERAL';
+      sistemaMap[sis] = (sistemaMap[sis] || 0) + 1;
 
-      if (!plateNovMap[n.placa]) plateNovMap[n.placa] = { total: 0, critico: 0 };
+      if (!plateNovMap[n.placa]) plateNovMap[n.placa] = { total: 0, crit1: 0 };
       plateNovMap[n.placa].total++;
-      if (n.critico) plateNovMap[n.placa].critico++;
+      if (n.criticidad === 1) plateNovMap[n.placa].crit1++;
+
+      // Gráfica semanal (últimas 12 semanas)
+      const wKey = n.semana ? `S${n.semana}` : 'S/N';
+      if (!weeklyNovMap[wKey]) weeklyNovMap[wKey] = { c1: 0, c2: 0, c3: 0, c0: 0 };
+      if (n.criticidad === 1) weeklyNovMap[wKey].c1++;
+      else if (n.criticidad === 2) weeklyNovMap[wKey].c2++;
+      else if (n.criticidad === 3) weeklyNovMap[wKey].c3++;
+      else if (n.criticidad === 0) weeklyNovMap[wKey].c0++;
+
+      // Gráfica mensual (últimos 12 meses)
+      if (n.fecha) {
+        const parts = n.fecha.split('-');
+        if (parts.length === 3) {
+          const y = parseInt(parts[0], 10);
+          const m = parseInt(parts[1], 10);
+          if (!isNaN(y) && !isNaN(m)) {
+            const monthsNames = ['DIC', 'ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+            const keyM = `${y}-${String(m).padStart(2, '0')}`;
+            const labelM = `${monthsNames[m]} ${String(y).slice(-2)}`;
+            if (!monthlyNovMap[keyM]) {
+              monthlyNovMap[keyM] = { c1: 0, c2: 0, c3: 0, c0: 0, keyStr: labelM };
+            }
+            if (n.criticidad === 1) monthlyNovMap[keyM].c1++;
+            else if (n.criticidad === 2) monthlyNovMap[keyM].c2++;
+            else if (n.criticidad === 3) monthlyNovMap[keyM].c3++;
+            else if (n.criticidad === 0) monthlyNovMap[keyM].c0++;
+          }
+        }
+      }
     });
 
     const topPlacasNovedades = Object.entries(plateNovMap)
       .map(([plate, data]) => ({
         plate,
         total: data.total,
-        critico: data.critico
+        crit1: data.crit1
       }))
-      .sort((a, b) => b.total - a.total || b.critico - a.critico)
+      .sort((a, b) => b.total - a.total || b.crit1 - a.crit1)
       .slice(0, 8);
 
-    const categoriaBars = Object.entries(catMap)
+    const sistemaBars = Object.entries(sistemaMap)
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count);
 
+    const weeklyNovChart = Object.entries(weeklyNovMap)
+      .map(([week, v]) => ({
+        name: week,
+        Critica1: v.c1,
+        Critica2: v.c2,
+        Critica3: v.c3,
+        SinNovedad: v.c0
+      }))
+      .slice(-12);
+
+    const monthlyNovChart = Object.entries(monthlyNovMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([_, v]) => ({
+        name: v.keyStr,
+        Critica1: v.c1,
+        Critica2: v.c2,
+        Critica3: v.c3,
+        SinNovedad: v.c0
+      }))
+      .slice(-12);
+
     return {
       total,
-      criticas,
+      crit1,
+      crit2,
+      crit3,
       placasCount: placasSet.size,
-      comentariosCount,
       topPlacasNovedades,
-      categoriaBars
+      sistemaBars,
+      weeklyNovChart,
+      monthlyNovChart
     };
   }, [novedadesFiltradas]);
-
-  const getSemaforoColor = (prc: number) => {
-    if (prc === 100) return 'text-emerald-600 bg-emerald-50 border-emerald-200';
-    if (prc >= 90) return 'text-amber-600 bg-amber-50 border-amber-200';
-    return 'text-rose-600 bg-rose-50 border-rose-200';
-  };
 
   const totalPagesAdherencia = Math.ceil(viajesFiltrados.length / itemsPerPage);
   const paginatedAdherencia = viajesFiltrados.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
@@ -466,9 +542,13 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       key: `cont-${c}`, label: `Contratista: ${c}`,
       onRemove: () => toggleFilter('contratistas', c)
     }));
-    filters.transportadoras.forEach(t => chips.push({
-      key: `trans-${t}`, label: `Transportadora: ${t}`,
-      onRemove: () => toggleFilter('transportadoras', t)
+    filters.sistemas.forEach(s => chips.push({
+      key: `sis-${s}`, label: `Sistema: ${s}`,
+      onRemove: () => toggleFilter('sistemas', s)
+    }));
+    filters.criticidades.forEach(crit => chips.push({
+      key: `crit-${crit}`, label: `Criticidad: Nivel ${crit}`,
+      onRemove: () => toggleFilter('criticidades', crit)
     }));
     filters.placas.forEach(p => chips.push({
       key: `placa-${p}`, label: `Placa: ${p}`,
@@ -478,17 +558,13 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       key: `cond-${cond}`, label: `Conductor: ${cond}`,
       onRemove: () => toggleFilter('conductores', cond)
     }));
-    filters.categorias.forEach(cat => chips.push({
-      key: `cat-${cat}`, label: `Categoría: ${cat}`,
-      onRemove: () => toggleFilter('categorias', cat)
-    }));
     if (filters.busqueda) chips.push({
       key: 'busqueda', label: `Búsqueda: "${filters.busqueda}"`,
       onRemove: () => setFilters(prev => ({ ...prev, busqueda: '' }))
     });
-    if (filters.soloCriticas) chips.push({
-      key: 'criticas', label: 'Solo críticas',
-      onRemove: () => setFilters(prev => ({ ...prev, soloCriticas: false }))
+    if (filters.incluirSinNovedad) chips.push({
+      key: 'sin-nov', label: 'Incluye sin novedad (0)',
+      onRemove: () => setFilters(prev => ({ ...prev, incluirSinNovedad: false }))
     });
     return chips;
   }, [filters]);
@@ -502,14 +578,28 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
       transportadoras: [],
       placas: [],
       conductores: [],
-      estados: [],
+      sistemas: [],
+      criticidades: [],
       categorias: [],
       tipos: [],
-      soloCriticas: false,
+      incluirSinNovedad: false,
       ocultarComentariosSimples: true,
       busqueda: ''
     });
     setCurrentPage(1);
+  };
+
+  const getCriticidadBadge = (c: number) => {
+    switch (c) {
+      case 1:
+        return <span className="px-2.5 py-1 bg-[#FB7185]/20 text-[#FB7185] border border-[#FB7185]/30 rounded-lg font-black text-xs">Nivel 1</span>;
+      case 2:
+        return <span className="px-2.5 py-1 bg-[#FCD34D]/20 text-amber-800 border border-[#FCD34D]/40 rounded-lg font-black text-xs">Nivel 2</span>;
+      case 3:
+        return <span className="px-2.5 py-1 bg-[#86EFAC]/20 text-emerald-800 border border-[#86EFAC]/40 rounded-lg font-black text-xs">Nivel 3</span>;
+      default:
+        return <span className="px-2.5 py-1 bg-slate-100 text-slate-500 border border-slate-200 rounded-lg font-bold text-xs">Nivel 0</span>;
+    }
   };
 
   return (
@@ -520,7 +610,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           <div>
             <h2 className="text-2xl font-black text-slate-900 tracking-tight">Check List de Vehículos</h2>
             <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mt-1">
-              Seguimiento operativo de adherencia al preoperacional y registro de novedades
+              Seguimiento operativo de adherencia al preoperacional y registro de novedades por sistema y criticidad
             </p>
           </div>
 
@@ -609,16 +699,16 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               </select>
             ) : (
               <select
-                value={filters.categorias[0] || ''}
+                value={filters.sistemas[0] || ''}
                 onChange={e => {
                   const val = e.target.value;
-                  setFilters(prev => ({ ...prev, categorias: val ? [val] : [] }));
+                  setFilters(prev => ({ ...prev, sistemas: val ? [val] : [] }));
                   setCurrentPage(1);
                 }}
                 className="bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl px-3 py-2 outline-none cursor-pointer"
               >
-                <option value="">Todas las categorías ({availableCategories.reduce((acc, x) => acc + x[1], 0)})</option>
-                {availableCategories.map(([cat, cnt]) => <option key={cat} value={cat}>{cat} ({cnt})</option>)}
+                <option value="">Todos los sistemas ({availableSistemas.reduce((acc, x) => acc + x[1], 0)})</option>
+                {availableSistemas.map(([s, cnt]) => <option key={s} value={s}>{s} ({cnt})</option>)}
               </select>
             )}
           </div>
@@ -629,11 +719,11 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={filters.soloCriticas}
-                    onChange={e => setFilters(prev => ({ ...prev, soloCriticas: e.target.checked }))}
+                    checked={filters.incluirSinNovedad}
+                    onChange={e => setFilters(prev => ({ ...prev, incluirSinNovedad: e.target.checked }))}
                     className="rounded text-sky-500 focus:ring-sky-400 w-4 h-4"
                   />
-                  Solo críticas
+                  Incluir sin novedad (0)
                 </label>
                 <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer border-l border-slate-300 pl-3">
                   <input
@@ -670,7 +760,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder={subView === 'ADHERENCIA' ? "Buscar placa, conductor..." : "Buscar placa, novedad, respuesta..."}
+                placeholder={subView === 'ADHERENCIA' ? "Buscar placa, conductor..." : "Buscar placa, sistema, respuesta..."}
                 value={filters.busqueda}
                 onChange={e => { setFilters(prev => ({ ...prev, busqueda: e.target.value })); setCurrentPage(1); }}
                 className="pl-9 pr-4 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:bg-white focus:border-sky-500 w-64 shadow-inner"
@@ -832,7 +922,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
 
             {/* Tendencia Diaria y Contratistas */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Tendencia Diaria (31 días) con clic cruzado */}
+              {/* Tendencia Diaria (31 días) */}
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Clock size={16} className="text-sky-500" />
@@ -869,7 +959,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                 </div>
               </div>
 
-              {/* Adherencia por Contratista (con clic cruzado) */}
+              {/* Adherencia por Contratista */}
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Building2 size={16} className="text-sky-500" />
@@ -1068,7 +1158,10 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
           <>
             {/* 4 KPIs Novedades */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
+              <div 
+                onClick={() => setFilters(prev => ({ ...prev, criticidades: [] }))}
+                className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4 cursor-pointer hover:border-sky-300 transition"
+              >
                 <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center font-black">
                   <ShieldAlert size={24} />
                 </div>
@@ -1078,64 +1171,136 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-rose-100 shadow-sm flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-black">
+              <div 
+                onClick={() => toggleFilter('criticidades', 1)}
+                className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer transition ${
+                  filters.criticidades.includes(1) ? 'border-[#FB7185] bg-rose-50/40' : 'border-slate-100 hover:border-rose-300'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#FB7185]/20 text-[#FB7185] flex items-center justify-center font-black">
                   <AlertTriangle size={24} />
                 </div>
                 <div>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Novedades Críticas</p>
-                  <p className="text-2xl font-black text-rose-600">{novedadesStats.criticas}</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Criticidad 1 (1-2 días)</p>
+                  <p className="text-2xl font-black text-[#FB7185]">{novedadesStats.crit1}</p>
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-black">
-                  <Truck size={24} />
+              <div 
+                onClick={() => toggleFilter('criticidades', 2)}
+                className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer transition ${
+                  filters.criticidades.includes(2) ? 'border-amber-400 bg-amber-50/40' : 'border-slate-100 hover:border-amber-300'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#FCD34D]/20 text-amber-700 flex items-center justify-center font-black">
+                  <AlertCircle size={24} />
                 </div>
                 <div>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Placas con Novedad</p>
-                  <p className="text-2xl font-black text-slate-900">{novedadesStats.placasCount}</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Criticidad 2 (3-15 días)</p>
+                  <p className="text-2xl font-black text-amber-700">{novedadesStats.crit2}</p>
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">
-                  <FileText size={24} />
+              <div 
+                onClick={() => toggleFilter('criticidades', 3)}
+                className={`bg-white p-5 rounded-2xl border shadow-sm flex items-center gap-4 cursor-pointer transition ${
+                  filters.criticidades.includes(3) ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-100 hover:border-emerald-300'
+                }`}
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#86EFAC]/20 text-emerald-700 flex items-center justify-center font-black">
+                  <CheckCircle2 size={24} />
                 </div>
                 <div>
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Comentarios</p>
-                  <p className="text-2xl font-black text-slate-900">{novedadesStats.comentariosCount}</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Criticidad 3 (15-30 días)</p>
+                  <p className="text-2xl font-black text-emerald-700">{novedadesStats.crit3}</p>
                 </div>
               </div>
             </div>
 
-            {/* Gráficas Novedades: Categorías y Top Placas */}
+            {/* Gráficas Novedades Semanal y Mensual (Apiladas por criticidad) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Novedades por Categoría (con clic cruzado) */}
+              {/* Semanal */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                  <TrendingUp size={16} className="text-sky-500" />
+                  Novedades Semanal por Criticidad (Últimas 12 Semanas)
+                </h3>
+                <div className="h-72">
+                  {novedadesStats.weeklyNovChart.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={novedadesStats.weeklyNovChart}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
+                        <XAxis dataKey="name" tick={{fontSize: 10, fill: '#64748B'}} />
+                        <YAxis tick={{fontSize: 10, fill: '#64748B'}} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{fontSize: '11px'}} />
+                        <Bar dataKey="Critica1" name="Nivel 1" stackId="a" fill="#FB7185" />
+                        <Bar dataKey="Critica2" name="Nivel 2" stackId="a" fill="#FCD34D" />
+                        <Bar dataKey="Critica3" name="Nivel 3" stackId="a" fill="#86EFAC" />
+                        {filters.incluirSinNovedad && <Bar dataKey="SinNovedad" name="Nivel 0" stackId="a" fill="#CBD5E1" />}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin datos</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Mensual */}
+              <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+                <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
+                  <Calendar size={16} className="text-sky-500" />
+                  Novedades Mensual por Criticidad (Últimos 12 Meses)
+                </h3>
+                <div className="h-72">
+                  {novedadesStats.monthlyNovChart.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={novedadesStats.monthlyNovChart}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
+                        <XAxis dataKey="name" tick={{fontSize: 10, fill: '#64748B'}} />
+                        <YAxis tick={{fontSize: 10, fill: '#64748B'}} />
+                        <Tooltip />
+                        <Legend wrapperStyle={{fontSize: '11px'}} />
+                        <Bar dataKey="Critica1" name="Nivel 1" stackId="a" fill="#FB7185" />
+                        <Bar dataKey="Critica2" name="Nivel 2" stackId="a" fill="#FCD34D" />
+                        <Bar dataKey="Critica3" name="Nivel 3" stackId="a" fill="#86EFAC" />
+                        {filters.incluirSinNovedad && <Bar dataKey="SinNovedad" name="Nivel 0" stackId="a" fill="#CBD5E1" />}
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-slate-400 text-xs font-bold uppercase">Sin datos</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Gráfica Novedades por Sistema y Top Placas */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Novedades por Sistema */}
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Filter size={16} className="text-sky-500" />
-                  Novedades por Categoría (Clic para filtrar)
+                  Novedades por Sistema (Clic para filtrar)
                 </h3>
                 <div className="h-72">
-                  {novedadesStats.categoriaBars.length > 0 ? (
+                  {novedadesStats.sistemaBars.length > 0 ? (
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart 
-                        data={novedadesStats.categoriaBars} 
+                        data={novedadesStats.sistemaBars} 
                         layout="vertical" 
                         margin={{ left: 20 }}
                         onClick={(e: any) => {
                           if (e && e.activePayload && e.activePayload.length > 0) {
-                            const cat = e.activePayload[0].payload.name;
-                            if (cat) toggleFilter('categorias', cat);
+                            const sis = e.activePayload[0].payload.name;
+                            if (sis) toggleFilter('sistemas', sis);
                           }
                         }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#EEF2F7" />
                         <XAxis type="number" tick={{fontSize: 10, fill: '#64748B'}} />
-                        <YAxis dataKey="name" type="category" tick={{fontSize: 10, fill: '#64748B'}} width={90} />
+                        <YAxis dataKey="name" type="category" tick={{fontSize: 10, fill: '#64748B'}} width={110} />
                         <Tooltip />
-                        <Bar dataKey="count" fill="#FCD34D" radius={[0, 4, 4, 0]} barSize={14} cursor="pointer">
+                        <Bar dataKey="count" fill="#60A5FA" radius={[0, 4, 4, 0]} barSize={14} cursor="pointer">
                           <LabelList dataKey="count" position="right" style={{fontSize: '10px', fontWeight: 'bold', fill: '#1e293b'}} />
                         </Bar>
                       </BarChart>
@@ -1150,7 +1315,7 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
               <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2 mb-4">
                   <Truck size={16} className="text-rose-500" />
-                  Top 8 Placas con Más Novedades (Clic para filtrar)
+                  Top 8 Placas con Más Novedades (Nivel 1 en Rosa)
                 </h3>
                 <div className="space-y-3 max-h-72 overflow-y-auto pr-2">
                   {novedadesStats.topPlacasNovedades.length > 0 ? (
@@ -1166,9 +1331,9 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                           <span className="font-black text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-xs">
                             {p.plate}
                           </span>
-                          {p.critico > 0 && (
-                            <span className="text-[10px] font-black bg-rose-100 text-rose-700 px-2 py-0.5 rounded-md">
-                              {p.critico} críticas
+                          {p.crit1 > 0 && (
+                            <span className="text-[10px] font-black bg-[#FB7185]/20 text-[#FB7185] px-2 py-0.5 rounded-md">
+                              {p.crit1} nivel 1
                             </span>
                           )}
                         </div>
@@ -1199,15 +1364,19 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                         <div className="flex items-center gap-1.5">Fecha y Hora <SortIconNovedades column="timestamp" /></div>
                       </th>
                       <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('placa')}>
-                        <div className="flex items-center gap-1.5">Placa / Transportadora <SortIconNovedades column="placa" /></div>
+                        <div className="flex items-center gap-1.5">Placa <SortIconNovedades column="placa" /></div>
                       </th>
                       <th className="px-6 py-3">CD</th>
                       <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('conductor')}>
                         <div className="flex items-center gap-1.5">Conductor <SortIconNovedades column="conductor" /></div>
                       </th>
-                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('tipo')}>
-                        <div className="flex items-center gap-1.5">Tipo <SortIconNovedades column="tipo" /></div>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('sistema')}>
+                        <div className="flex items-center gap-1.5">Sistema <SortIconNovedades column="sistema" /></div>
                       </th>
+                      <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('criticidad')}>
+                        <div className="flex items-center gap-1.5">Criticidad <SortIconNovedades column="criticidad" /></div>
+                      </th>
+                      <th className="px-6 py-3">Plazo</th>
                       <th className="px-6 py-3 cursor-pointer hover:text-sky-600" onClick={() => handleSortNovedades('categoria')}>
                         <div className="flex items-center gap-1.5">Categoría <SortIconNovedades column="categoria" /></div>
                       </th>
@@ -1217,62 +1386,69 @@ const CheckListModule: React.FC<CheckListModuleProps> = ({ checkLists, onRefresh
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {loadingNovedades ? (
                       <tr>
-                        <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                        <td colSpan={9} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
                           Cargando novedades desde Google Sheets...
                         </td>
                       </tr>
                     ) : paginatedNovedades.length > 0 ? (
-                      paginatedNovedades.map(item => {
-                        let catBg = 'bg-amber-100 text-amber-800 border-amber-200';
-                        if (item.critico) catBg = 'bg-rose-100 text-rose-800 border-rose-200';
-                        else if (item.isComentario) catBg = 'bg-indigo-100 text-indigo-800 border-indigo-200';
-
-                        return (
-                          <tr key={item.id} className="hover:bg-slate-50/80 transition">
-                            <td className="px-6 py-3 font-medium text-slate-600 whitespace-nowrap">{item.fechaHora}</td>
-                            <td className="px-6 py-3">
-                              <span 
-                                onClick={() => toggleFilter('placas', item.placa)}
-                                className="font-black text-sky-600 bg-sky-50 px-2 py-0.5 rounded-lg border border-sky-100 cursor-pointer hover:bg-sky-100 mr-1.5"
-                              >
-                                {item.placa}
-                              </span>
-                              <span 
-                                onClick={() => item.transportadora && toggleFilter('transportadoras', item.transportadora)}
-                                className="text-slate-500 text-[11px] font-semibold cursor-pointer hover:text-sky-600"
-                              >
-                                {item.transportadora}
-                              </span>
-                            </td>
-                            <td className="px-6 py-3 font-semibold text-slate-700">
-                              {item.cd}
-                              {item.codigoCd && <span className="block text-[10px] text-slate-400 font-normal">{item.codigoCd}</span>}
-                            </td>
-                            <td 
-                              onClick={() => item.conductor && toggleFilter('conductores', item.conductor)}
-                              className="px-6 py-3 font-medium text-slate-700 uppercase cursor-pointer hover:text-sky-600"
+                      paginatedNovedades.map(item => (
+                        <tr key={item.id} className="hover:bg-slate-50/80 transition">
+                          <td className="px-6 py-3 font-medium text-slate-600 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span>{item.fechaHora}</span>
+                              {item.fuente && item.fuente !== '—' && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded border border-slate-200" title={`Fuente: ${item.fuente}`}>
+                                  {item.fuente}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-6 py-3">
+                            <span 
+                              onClick={() => toggleFilter('placas', item.placa)}
+                              className="font-black text-sky-600 bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-100 cursor-pointer hover:bg-sky-100"
                             >
-                              {item.conductor}
-                            </td>
-                            <td className="px-6 py-3 font-bold text-slate-600">{item.tipo}</td>
-                            <td className="px-6 py-3">
-                              <span 
-                                onClick={() => toggleFilter('categorias', item.categoria)}
-                                className={`inline-block px-2.5 py-1 rounded-lg font-black text-[10px] uppercase border cursor-pointer hover:opacity-80 ${catBg}`}
-                              >
-                                {item.categoria} {item.critico && '• CRÍTICO'}
-                              </span>
-                            </td>
-                            <td className="px-6 py-3 max-w-xs">
-                              <p className="font-bold text-slate-800 truncate">{item.pregunta}</p>
-                              <p className="text-slate-600 italic truncate mt-0.5">{item.respuesta}</p>
-                            </td>
-                          </tr>
-                        );
-                      })
+                              {item.placa}
+                            </span>
+                            <span className="block text-[10px] text-slate-400 font-semibold mt-0.5">{item.transportadora}</span>
+                          </td>
+                          <td className="px-6 py-3 font-semibold text-slate-700">
+                            {item.cd}
+                            {item.codigoCd && <span className="block text-[10px] text-slate-400 font-normal">{item.codigoCd}</span>}
+                          </td>
+                          <td 
+                            onClick={() => item.conductor && toggleFilter('conductores', item.conductor)}
+                            className="px-6 py-3 font-medium text-slate-700 uppercase cursor-pointer hover:text-sky-600"
+                          >
+                            {item.conductor}
+                          </td>
+                          <td 
+                            onClick={() => toggleFilter('sistemas', item.sistema)}
+                            className="px-6 py-3 font-bold text-slate-800 cursor-pointer hover:text-sky-600"
+                          >
+                            {item.sistema}
+                          </td>
+                          <td className="px-6 py-3">
+                            {getCriticidadBadge(item.criticidad)}
+                          </td>
+                          <td className="px-6 py-3 font-semibold text-slate-600">{item.plazo}</td>
+                          <td className="px-6 py-3">
+                            <span 
+                              onClick={() => toggleFilter('categorias', item.categoria)}
+                              className="inline-block px-2.5 py-1 rounded-lg font-black text-[10px] uppercase border bg-amber-100 text-amber-800 border-amber-200 cursor-pointer hover:opacity-80"
+                            >
+                              {item.categoria}
+                            </span>
+                          </td>
+                          <td className="px-6 py-3 max-w-xs">
+                            <p className="font-bold text-slate-800 truncate">{item.pregunta}</p>
+                            <p className="text-slate-600 italic truncate mt-0.5">{item.respuesta}</p>
+                          </td>
+                        </tr>
+                      ))
                     ) : (
                       <tr>
-                        <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
+                        <td colSpan={9} className="px-6 py-12 text-center text-slate-400 font-bold uppercase text-xs">
                           No se encontraron novedades con los filtros seleccionados
                         </td>
                       </tr>

@@ -348,22 +348,26 @@ export interface CheckList {
 
 export interface NovedadCheckList {
   id: string;
-  fechaHora: string;       // FECHA Y HORA formateada
-  fecha: string;           // YYYY-MM-DD
-  hora: string;            // HH:mm
-  timestamp: number;       // numérico para ordenar
-  placa: string;           // PLACA
-  cd: string;              // CD normalizado
-  codigoCd: string;        // AV74 / AV76
+  fechaHora: string;
+  fecha: string;
+  hora: string;
+  semana?: string;
+  timestamp: number;
+  placa: string;
+  cd: string;
+  codigoCd: string;
   source: 'ARENOSA' | 'GALAPA' | string;
-  transportadora: string;  // TRANSPORTADORA
-  conductor: string;       // CONDUCTOR
-  tipo: string;            // TIPO
-  categoria: string;       // CATEGORÍA
-  critico: boolean;        // CRÍTICO
-  pregunta: string;        // PREGUNTA
-  respuesta: string;       // RESPUESTA
-  isComentario: boolean;   // Si es comentario simple
+  transportadora: string;
+  conductor: string;
+  tipo: string;
+  sistema: string;
+  criticidad: number; // 0, 1, 2, 3
+  plazo: string;
+  categoria: string;
+  pregunta: string;
+  respuesta: string;
+  fuente: string;
+  isComentario: boolean;
 }
 
 export interface FuelPerformance {
