@@ -572,6 +572,10 @@ export interface WorkshopActivityRecord {
   insumosMenores: string;
   actividad: string;
   tipoIngreso: 'PREVENTIVO' | 'CORRECTIVO';
+  mttrHoras?: number;
+  mtbfDiasHoja?: number;
+  claveOrden?: string;
+  mes?: string;
 }
 
 export interface VclBillingRecord {

@@ -33,6 +33,10 @@ interface WorkshopActivityRecord {
   insumosMenores: string;
   actividad: string;
   tipoIngreso: 'PREVENTIVO' | 'CORRECTIVO';
+  mttrHoras?: number;
+  mtbfDiasHoja?: number;
+  claveOrden?: string;
+  mes?: string;
 }
 
 interface ReincidenceSummary {
@@ -993,12 +997,24 @@ export const MttrModule: React.FC = () => {
     }));
   }, [filteredRecords]);
 
+  const getUniqueOrdenes = (recs: WorkshopActivityRecord[]): WorkshopActivityRecord[] => {
+    const porOrden = new Map<string, WorkshopActivityRecord>();
+    recs.forEach(r => {
+      const key = r.claveOrden || `${r.placa}_${r.fechaIngreso}_${r.actividad}`;
+      if (!porOrden.has(key)) {
+        porOrden.set(key, r);
+      }
+    });
+    return Array.from(porOrden.values());
+  };
+
   // Graph 6: Overall MTTR by CD (Centro de Distribución) in Hours
   const mttrByCdChartData = useMemo(() => {
+    const uniqueOrders = getUniqueOrdenes(filteredRecords);
     return uniqueCds.map(cd => {
-      const cdRecords = filteredRecords.filter(r => r.cd === cd);
-      const totalHours = cdRecords.reduce((sum, r) => sum + r.horasTaller, 0);
-      const count = cdRecords.length;
+      const cdOrders = uniqueOrders.filter(r => r.cd === cd);
+      const totalHours = cdOrders.reduce((sum, r) => sum + (r.mttrHoras !== undefined ? r.mttrHoras : r.horasTaller), 0);
+      const count = cdOrders.length;
       return {
         name: cd,
         'MTTR Promedio (Horas)': count > 0 ? Math.round((totalHours / count) * 10) / 10 : 0,
@@ -1009,9 +1025,10 @@ export const MttrModule: React.FC = () => {
 
   // Graph 7: Overall Monthly MTTR in Hours
   const monthlyMttrChartData = useMemo(() => {
+    const uniqueOrders = getUniqueOrdenes(recordsForMonthlyChart);
     return monthsList.map(m => {
-      const records = recordsForMonthlyChart.filter(d => getRecordMonth(d.fechaIngreso) === m);
-      const totalHours = records.reduce((sum, r) => sum + r.horasTaller, 0);
+      const records = uniqueOrders.filter(d => getRecordMonth(d.fechaIngreso) === m);
+      const totalHours = records.reduce((sum, r) => sum + (r.mttrHoras !== undefined ? r.mttrHoras : r.horasTaller), 0);
       const count = records.length;
       return {
         name: monthShortNames[m] || m,
@@ -1036,95 +1053,55 @@ export const MttrModule: React.FC = () => {
 
   // =========================================================================
   // CALCULATION ENGINE: MTBF (Mean Time Between Failures / Tiempo Medio Entre Fallas)
-  // Días transcurridos entre un ingreso a taller y el siguiente de la misma placa
+  // Usando el MTBF de la hoja (col J / mtbfDiasHoja) deduplicado por orden única
   // =========================================================================
   const mtbfData = useMemo(() => {
     const source = filteredRecords.length > 0 ? filteredRecords : masterData;
-    // Agrupar ingresos por placa
-    const byPlaca: Record<string, { fechas: Date[]; cd: string; contratista: string; vehiculo: string; sistemas: string[] }> = {};
-    source.forEach(r => {
+    const uniqueOrders = getUniqueOrdenes(source);
+
+    const byPlaca: Record<string, { mtbfSum: number; count: number; cd: string; contratista: string; vehiculo: string; sistema: string }> = {};
+
+    uniqueOrders.forEach(r => {
       const placa = (r.placa || '').toUpperCase().trim();
-      const fechaStr = r.fechaIngreso;
-      if (!placa || !fechaStr) return;
-      const d = fechaStr.includes('T') ? new Date(fechaStr) : new Date(fechaStr + 'T12:00:00');
-      if (isNaN(d.getTime())) return;
+      if (!placa) return;
+      const mtbf = r.mtbfDiasHoja || 0;
+      if (mtbf <= 0 || mtbf >= 10000) return; // filtrar anómalos
+
       if (!byPlaca[placa]) {
         byPlaca[placa] = {
-          fechas: [],
+          mtbfSum: 0,
+          count: 0,
           cd: r.cd || 'LA ARENOSA',
           contratista: r.contratista || '',
           vehiculo: r.vehiculo || '',
-          sistemas: []
+          sistema: r.sistema || 'GENERAL'
         };
       }
-      byPlaca[placa].fechas.push(d);
+      byPlaca[placa].mtbfSum += mtbf;
+      byPlaca[placa].count++;
       if (r.cd) byPlaca[placa].cd = r.cd;
       if (r.contratista) byPlaca[placa].contratista = r.contratista;
       if (r.vehiculo) byPlaca[placa].vehiculo = r.vehiculo;
-      if (r.sistema) byPlaca[placa].sistemas.push(r.sistema);
+      if (r.sistema) byPlaca[placa].sistema = r.sistema;
     });
 
-    // Para cada placa: ordenar fechas y promediar días entre ingresos consecutivos
-    const perPlaca: {
-      placa: string;
-      mtbfDias: number;
-      ingresos: number;
-      cd: string;
-      contratista: string;
-      vehiculo: string;
-      sistemaMasComun: string;
-    }[] = [];
-
-    Object.keys(byPlaca).forEach(placa => {
+    return Object.keys(byPlaca).map(placa => {
       const item = byPlaca[placa];
-      const fechas = item.fechas.sort((a, b) => a.getTime() - b.getTime());
-
-      // Find top system for this plate
-      const sysCounts: Record<string, number> = {};
-      item.sistemas.forEach(s => { sysCounts[s] = (sysCounts[s] || 0) + 1; });
-      let topSys = 'GENERAL';
-      let maxC = 0;
-      Object.entries(sysCounts).forEach(([sys, cnt]) => {
-        if (cnt > maxC) {
-          maxC = cnt;
-          topSys = sys;
-        }
-      });
-
-      if (fechas.length < 2) {
-        perPlaca.push({
-          placa,
-          mtbfDias: 0,
-          ingresos: fechas.length,
-          cd: item.cd,
-          contratista: item.contratista,
-          vehiculo: item.vehiculo,
-          sistemaMasComun: topSys
-        });
-        return;
-      }
-      let totalDias = 0;
-      for (let i = 1; i < fechas.length; i++) {
-        totalDias += (fechas[i].getTime() - fechas[i - 1].getTime()) / (1000 * 60 * 60 * 24);
-      }
-      const mtbf = totalDias / (fechas.length - 1);
-      perPlaca.push({
+      return {
         placa,
-        mtbfDias: Math.round(mtbf * 10) / 10,
-        ingresos: fechas.length,
+        mtbfDias: item.count > 0 ? Math.round((item.mtbfSum / item.count) * 10) / 10 : 0,
+        ingresos: item.count,
         cd: item.cd,
         contratista: item.contratista,
         vehiculo: item.vehiculo,
-        sistemaMasComun: topSys
-      });
+        sistemaMasComun: item.sistema
+      };
     });
-
-    return perPlaca;
   }, [filteredRecords, masterData]);
 
   // Global MTBF KPIs
   const mtbfGlobalStats = useMemo(() => {
-    const validPlates = mtbfData.filter(p => p.ingresos >= 2 && p.mtbfDias > 0);
+    const validPlates = mtbfData.filter(p => p.ingresos >= 1 && p.mtbfDias > 0);
     if (validPlates.length === 0) {
       return {
         avgMtbfDays: 0,
@@ -1137,11 +1114,9 @@ export const MttrModule: React.FC = () => {
     const sumMtbf = validPlates.reduce((acc, p) => acc + p.mtbfDias, 0);
     const avgMtbfDays = Math.round((sumMtbf / validPlates.length) * 10) / 10;
 
-    // Best plate = highest MTBF (takes longest to return to workshop)
     const sortedDesc = [...validPlates].sort((a, b) => b.mtbfDias - a.mtbfDias);
     const bestPlate = sortedDesc[0] || null;
 
-    // Worst plate = lowest MTBF (breaks down most frequently)
     const sortedAsc = [...validPlates].sort((a, b) => a.mtbfDias - b.mtbfDias);
     const worstPlate = sortedAsc[0] || null;
 
@@ -1154,11 +1129,11 @@ export const MttrModule: React.FC = () => {
     };
   }, [mtbfData]);
 
-  // 1. MTBF por CD (promedio de días entre ingresos por Centro de Distribución)
+  // 1. MTBF por CD
   const mtbfByCdChartData = useMemo(() => {
     const byCd: Record<string, { total: number; count: number; plateCount: number }> = {};
     mtbfData.forEach(p => {
-      if (!p.cd || p.mtbfDias <= 0 || p.ingresos < 2) return;
+      if (!p.cd || p.mtbfDias <= 0) return;
       if (!byCd[p.cd]) byCd[p.cd] = { total: 0, count: 0, plateCount: 0 };
       byCd[p.cd].total += p.mtbfDias;
       byCd[p.cd].count++;
@@ -1172,39 +1147,24 @@ export const MttrModule: React.FC = () => {
     })).sort((a, b) => b['MTBF Promedio (Días)'] - a['MTBF Promedio (Días)']);
   }, [mtbfData]);
 
-  // 2. MTBF mensual (promedio de días entre ingresos consecutivos en cada mes)
+  // 2. MTBF mensual
   const monthlyMtbfChartData = useMemo(() => {
     const source = filteredRecords.length > 0 ? filteredRecords : masterData;
-    const byPlaca: Record<string, WorkshopActivityRecord[]> = {};
-    source.forEach(r => {
-      const placa = (r.placa || '').toUpperCase().trim();
-      if (!placa || !r.fechaIngreso) return;
-      if (!byPlaca[placa]) byPlaca[placa] = [];
-      byPlaca[placa].push(r);
-    });
+    const uniqueOrders = getUniqueOrdenes(source);
 
     const monthStats: Record<string, { totalDays: number; count: number }> = {};
     monthsList.forEach(m => {
       monthStats[m] = { totalDays: 0, count: 0 };
     });
 
-    Object.values(byPlaca).forEach(visits => {
-      const sorted = [...visits].sort((a, b) => {
-        const da = a.fechaIngreso.includes('T') ? new Date(a.fechaIngreso).getTime() : new Date(a.fechaIngreso + 'T12:00:00').getTime();
-        const db = b.fechaIngreso.includes('T') ? new Date(b.fechaIngreso).getTime() : new Date(b.fechaIngreso + 'T12:00:00').getTime();
-        return da - db;
-      });
-      for (let i = 1; i < sorted.length; i++) {
-        const prev = sorted[i - 1].fechaIngreso.includes('T') ? new Date(sorted[i - 1].fechaIngreso).getTime() : new Date(sorted[i - 1].fechaIngreso + 'T12:00:00').getTime();
-        const curr = sorted[i].fechaIngreso.includes('T') ? new Date(sorted[i].fechaIngreso).getTime() : new Date(sorted[i].fechaIngreso + 'T12:00:00').getTime();
-        const diffDays = (curr - prev) / (1000 * 60 * 60 * 24);
-        if (diffDays >= 0) {
-          const m = getRecordMonth(sorted[i].fechaIngreso);
-          if (monthStats[m]) {
-            monthStats[m].totalDays += diffDays;
-            monthStats[m].count += 1;
-          }
-        }
+    uniqueOrders.forEach(r => {
+      if (!r.fechaIngreso) return;
+      const mtbf = r.mtbfDiasHoja || 0;
+      if (mtbf <= 0 || mtbf >= 10000) return;
+      const m = getRecordMonth(r.fechaIngreso);
+      if (monthStats[m]) {
+        monthStats[m].totalDays += mtbf;
+        monthStats[m].count += 1;
       }
     });
 

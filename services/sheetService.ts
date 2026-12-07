@@ -5289,22 +5289,21 @@ export const fetchReingresosRecordsFromSheetCSV = async (): Promise<WorkshopActi
 const processMttrRows = (rows: any[][]): WorkshopActivityRecord[] => {
   if (!rows || rows.length === 0) return [];
 
-  // Default indices if no headers match:
-  let placaIdx = 13;
-  let mttrIdx = 5;
-  let fechaIdx = 12;
-
-  let contratistaIdx = 0; // Col A
-  let sucursalIdx = 2; // Col C
-  let vehiculoIdx = 3; // Col D
-  let proveedorIdx = 4; // Col E
-  let revisionIdx = 5; // Col F
-  let cdIdx = 14; // Col O
-  let componentesIdx = 15; // Col P
-  let sistemaIdx = 16; // Col Q
-  let insumosIdx = 17; // Col R
-  let actividadIdx = 18; // Col S
-  let tipoIngresoIdx = 21; // Col V
+  // Índices REALES de la hoja DATA
+  let cdIdx = 0;             // A  CD
+  let claveOrdenIdx = 4;     // E  Clave + Orden
+  let mttrIdx = 7;           // H  MTTR
+  let mtbfIdx = 9;           // J  MTBF
+  let validadorMtbfIdx = 10; // K  Validador MTBF
+  let mesIdx = 11;           // L  Mes
+  let fechaIdx = 12;         // M  Fecha
+  let placaIdx = 13;         // N  Placa
+  let sucursalIdx = 14;      // O  Sucursal Operativa
+  let vehiculoIdx = 15;      // P  Vehículo
+  let proveedorIdx = 17;     // R  Proveedor
+  let revisionIdx = 19;      // T  Revisión
+  let sistemaIdx = 23;       // X  Sistema
+  let actividadIdx = 25;     // Z  Actividad
 
   // Dynamic header check
   const headers = rows[0].map(h => cleanSheetValue(h).toUpperCase());
@@ -5316,21 +5315,20 @@ const processMttrRows = (rows: any[][]): WorkshopActivityRecord[] => {
       return partialIdx !== -1 ? partialIdx : defaultVal;
     };
 
+    cdIdx = findIndex(['CD', 'CENTRO'], 0);
+    claveOrdenIdx = findIndex(['CLAVE + ORDEN', 'CLAVE +ORDEN', 'CLAVE+ORDEN'], 4);
+    mttrIdx = findIndex(['MTTR'], 7);
+    mtbfIdx = headers.findIndex(h => h === 'MTBF') !== -1 ? headers.findIndex(h => h === 'MTBF') : findIndex(['MTBF'], 9);
+    validadorMtbfIdx = findIndex(['VALIDADOR MTBF'], 10);
+    mesIdx = findIndex(['MES'], 11);
+    fechaIdx = findIndex(['FECHA'], 12);
     placaIdx = findIndex(['PLACA', 'MATRICULA', 'VEHICULO_PLACA', 'VEHICULO PLACA'], 13);
-    mttrIdx = findIndex(['HORAS EN TALLER', 'HORAS TALLER', 'TIEMPO TALLER', 'HORAS', 'TIEMPO', 'PROMEDIO MTTR'], 5);
-    fechaIdx = findIndex(['FECHA DE INGRESO', 'FECHA INGRESO', 'INGRESO', 'FECHA_INGRESO', 'FECHA'], 12);
-
-    contratistaIdx = findIndex(['CONTRATISTA', 'EMPRESA', 'OPERADOR'], 0);
-    sucursalIdx = findIndex(['SUCURSAL OPERATIVA', 'SUCURSAL', 'CIUDAD', 'REGIONAL'], 2);
-    vehiculoIdx = findIndex(['VEHICULO', 'VEHÍCULO', 'DESCRIPCION_VEHICULO', 'DESCRIPCIÓN'], 3);
-    proveedorIdx = findIndex(['PROVEEDOR', 'TALLER'], 4);
-    revisionIdx = findIndex(['REVISION', 'REVISIÓN', 'KILOMETRAJE'], 5);
-    cdIdx = findIndex(['CD', 'CENTRO DE DISTRIBUCION', 'CENTRO_DISTRIBUCION', 'CENTRO'], 14);
-    componentesIdx = findIndex(['COMPONENTES', 'COMPONENTE'], 15);
-    sistemaIdx = findIndex(['SISTEMA', 'SISTEMA_VEHICULO'], 16);
-    insumosIdx = findIndex(['INSUMOS MENORES', 'INSUMOS'], 17);
-    actividadIdx = findIndex(['ACTIVIDAD', 'ACCION', 'TRABAJO', 'DESCRIPCION TRABAJO', 'DESCRIPCIÓN TRABAJO'], 18);
-    tipoIngresoIdx = findIndex(['TIPO DE INGRESO', 'TIPO', 'TIPO_INGRESO', 'TIPO INGRESO'], 21);
+    sucursalIdx = findIndex(['SUCURSAL OPERATIVA', 'SUCURSAL', 'CIUDAD', 'REGIONAL'], 14);
+    vehiculoIdx = findIndex(['VEHICULO', 'VEHÍCULO', 'DESCRIPCION_VEHICULO', 'DESCRIPCIÓN'], 15);
+    proveedorIdx = findIndex(['PROVEEDOR', 'TALLER'], 17);
+    revisionIdx = findIndex(['REVISION', 'REVISIÓN', 'KILOMETRAJE'], 19);
+    sistemaIdx = findIndex(['SISTEMA', 'SISTEMA_VEHICULO'], 23);
+    actividadIdx = findIndex(['ACTIVIDAD', 'ACCION', 'TRABAJO', 'DESCRIPCION TRABAJO', 'DESCRIPCIÓN TRABAJO'], 25);
   }
 
   return rows.slice(1)
@@ -5341,35 +5339,41 @@ const processMttrRows = (rows: any[][]): WorkshopActivityRecord[] => {
     })
     .map((row): WorkshopActivityRecord => {
       const placa = normalizePlate(cleanSheetValue(row[placaIdx]));
-      const tipoIng = cleanSheetValue(row[tipoIngresoIdx]).toUpperCase();
-      const tipoIngreso: 'PREVENTIVO' | 'CORRECTIVO' = tipoIng.includes('CORRECTIVO') ? 'CORRECTIVO' : 'PREVENTIVO';
       
       const rawFecha = cleanSheetValue(row[fechaIdx]);
-      let fechaIngreso = parseFlexibleDate(rawFecha) || parseFlexibleDate(row[6]) || '2026-01-01';
+      let fechaIngreso = parseFlexibleDate(rawFecha) || parseFlexibleDate(row[12]) || '2026-01-01';
       
       const rawMttr = cleanSheetValue(row[mttrIdx]);
       let mttrVal = parseFloat(rawMttr.replace(',', '.')) || 0;
-      if (mttrVal < 0) {
-        mttrVal = 0;
+      if (mttrVal < 0) mttrVal = 0;
+
+      const rawMtbf = cleanSheetValue(row[mtbfIdx]);
+      let mtbfVal = parseFloat(rawMtbf.replace(',', '.')) || 0;
+      if (mtbfVal <= 0 || mtbfVal >= 10000) {
+        mtbfVal = 0;
       }
 
       return {
-        contratista: cleanSheetValue(row[contratistaIdx]) || 'Otros',
+        contratista: cleanSheetValue(row[0]) || 'Otros',
         placa,
         sucursal: cleanSheetValue(row[sucursalIdx]) || 'Barranquilla',
         vehiculo: cleanSheetValue(row[vehiculoIdx]) || 'Vehículo Especial',
         proveedor: cleanSheetValue(row[proveedorIdx]) || 'Proveedor Externo',
         revision: parseInt(cleanSheetValue(row[revisionIdx])) || 0,
         fechaIngreso,
-        fechaSalida: fechaIngreso, // DATA defaults same ingress
+        fechaSalida: fechaIngreso,
         diasTaller: Math.round((mttrVal / 24) * 100) / 100,
         horasTaller: Math.round(mttrVal * 10) / 10,
         cd: cleanSheetValue(row[cdIdx]) || 'LA ARENOSA',
-        componentes: cleanSheetValue(row[componentesIdx]) || 'GENERAL',
+        componentes: 'GENERAL',
         sistema: (cleanSheetValue(row[sistemaIdx]) || 'OTROS').toUpperCase(),
-        insumosMenores: cleanSheetValue(row[insumosIdx]) || 'NINGUNO',
+        insumosMenores: 'NINGUNO',
         actividad: cleanSheetValue(row[actividadIdx]) || 'REVISIÓN GENERAL',
-        tipoIngreso
+        tipoIngreso: 'CORRECTIVO',
+        mttrHoras: mttrVal,
+        mtbfDiasHoja: mtbfVal,
+        claveOrden: cleanSheetValue(row[claveOrdenIdx]),
+        mes: cleanSheetValue(row[mesIdx])
       };
     });
 };
