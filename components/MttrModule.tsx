@@ -1026,15 +1026,30 @@ export const MttrModule: React.FC = () => {
   // Graph 7: Overall Monthly MTTR in Hours
   const monthlyMttrChartData = useMemo(() => {
     const uniqueOrders = getUniqueOrdenes(recordsForMonthlyChart);
-    return monthsList.map(m => {
-      const records = uniqueOrders.filter(d => getRecordMonth(d.fechaIngreso) === m);
-      const totalHours = records.reduce((sum, r) => sum + (r.mttrHoras !== undefined ? r.mttrHoras : r.horasTaller), 0);
-      const count = records.length;
+    const activeMonthsSet = new Set<string>();
+    const monthStats: Record<string, { totalHours: number; count: number }> = {};
+
+    uniqueOrders.forEach(r => {
+      if (!r.fechaIngreso) return;
+      const m = getRecordMonth(r.fechaIngreso);
+      if (m) {
+        activeMonthsSet.add(m);
+        if (!monthStats[m]) monthStats[m] = { totalHours: 0, count: 0 };
+        const h = r.mttrHoras !== undefined ? r.mttrHoras : r.horasTaller;
+        monthStats[m].totalHours += h;
+        monthStats[m].count++;
+      }
+    });
+
+    const sortedMonths = monthsList.filter(m => activeMonthsSet.has(m));
+
+    return sortedMonths.map(m => {
+      const stat = monthStats[m] || { totalHours: 0, count: 0 };
       return {
         name: monthShortNames[m] || m,
         fullName: m,
-        'MTTR Promedio (Horas)': count > 0 ? Math.round((totalHours / count) * 10) / 10 : 0,
-        'Intervenciones': count
+        'MTTR Promedio (Horas)': stat.count > 0 ? Math.round((stat.totalHours / stat.count) * 10) / 10 : 0,
+        'Intervenciones': stat.count
       };
     });
   }, [recordsForMonthlyChart, monthsList]);
@@ -1152,28 +1167,33 @@ export const MttrModule: React.FC = () => {
     const source = filteredRecords.length > 0 ? filteredRecords : masterData;
     const uniqueOrders = getUniqueOrdenes(source);
 
+    const activeMonthsSet = new Set<string>();
     const monthStats: Record<string, { totalDays: number; count: number }> = {};
-    monthsList.forEach(m => {
-      monthStats[m] = { totalDays: 0, count: 0 };
-    });
 
     uniqueOrders.forEach(r => {
       if (!r.fechaIngreso) return;
       const mtbf = r.mtbfDiasHoja || 0;
       if (mtbf <= 0 || mtbf >= 10000) return;
       const m = getRecordMonth(r.fechaIngreso);
-      if (monthStats[m]) {
+      if (m) {
+        activeMonthsSet.add(m);
+        if (!monthStats[m]) monthStats[m] = { totalDays: 0, count: 0 };
         monthStats[m].totalDays += mtbf;
         monthStats[m].count += 1;
       }
     });
 
-    return monthsList.map(m => ({
-      name: monthShortNames[m] || m,
-      fullName: m,
-      'MTBF Promedio (Días)': monthStats[m]?.count > 0 ? Math.round((monthStats[m].totalDays / monthStats[m].count) * 10) / 10 : 0,
-      'Intervalos': monthStats[m]?.count || 0
-    }));
+    const sortedMonths = monthsList.filter(m => activeMonthsSet.has(m));
+
+    return sortedMonths.map(m => {
+      const stat = monthStats[m] || { totalDays: 0, count: 0 };
+      return {
+        name: monthShortNames[m] || m,
+        fullName: m,
+        'MTBF Promedio (Días)': stat.count > 0 ? Math.round((stat.totalDays / stat.count) * 10) / 10 : 0,
+        'Intervalos': stat.count
+      };
+    });
   }, [filteredRecords, masterData, monthsList]);
 
   // 3. Top 10 Placas con Menor MTBF (Frecuencia más alta de fallas / atención prioritaria)
@@ -1230,30 +1250,33 @@ export const MttrModule: React.FC = () => {
   // 1. Seguimiento Mensual por CD
   const monthlyByCdChartData = useMemo(() => {
     const groups: Record<string, Record<string, { totalDays: number; count: number }>> = {};
+    const activeMonthsSet = new Set<string>();
     
     uniqueCds.forEach(cd => {
       groups[cd] = {};
-      monthsList.forEach(m => {
-        groups[cd][m] = { totalDays: 0, count: 0 };
-      });
     });
 
     filteredRecords.forEach(d => {
-      const cdName = d.cd || 'LA ARENOSA';
+      const cdName = (d.cd || 'LA ARENOSA').toUpperCase().includes('GALAPA') ? 'GALAPA' : 'LA ARENOSA';
       const mLabel = getRecordMonth(d.fechaIngreso);
-      if (groups[cdName] && groups[cdName][mLabel]) {
-        groups[cdName][mLabel].totalDays += d.diasTaller;
+      if (mLabel) {
+        activeMonthsSet.add(mLabel);
+        if (!groups[cdName]) groups[cdName] = {};
+        if (!groups[cdName][mLabel]) groups[cdName][mLabel] = { totalDays: 0, count: 0 };
+        const mttrH = d.mttrHoras !== undefined ? d.mttrHoras : d.horasTaller;
+        groups[cdName][mLabel].totalDays += mttrH;
         groups[cdName][mLabel].count++;
       }
     });
 
-    return monthsList.map(m => {
+    const sortedActiveMonths = monthsList.filter(m => activeMonthsSet.has(m));
+
+    return sortedActiveMonths.map(m => {
       const item: any = { name: monthShortNames[m] || m, fullName: m };
       uniqueCds.forEach(cd => {
         const cell = groups[cd]?.[m] || { totalDays: 0, count: 0 };
-        item[cd] = cell.count > 0 ? Math.round((cell.totalDays / cell.count) * 100) / 100 : 0;
+        item[cd] = cell.count > 0 ? Math.round((cell.totalDays / cell.count) * 10) / 10 : 0;
         item[`${cd}_count`] = cell.count;
-        item[`${cd}_totalDays`] = Math.round(cell.totalDays * 10) / 10;
       });
       return item;
     });

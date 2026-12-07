@@ -5331,14 +5331,22 @@ const processMttrRows = (rows: any[][]): WorkshopActivityRecord[] => {
     actividadIdx = findIndex(['ACTIVIDAD', 'ACCION', 'TRABAJO', 'DESCRIPCION TRABAJO', 'DESCRIPCIÓN TRABAJO'], 25);
   }
 
+  const CD_VALIDOS = ['LA ARENOSA', 'ARENOSA', 'GALAPA'];
+
   return rows.slice(1)
     .filter(row => {
-      if (!row || row.length <= Math.max(placaIdx, fechaIdx)) return false;
+      if (!row || row.length <= Math.max(placaIdx, fechaIdx, cdIdx)) return false;
       const plate = normalizePlate(cleanSheetValue(row[placaIdx]));
-      return plate && plate !== '' && plate !== 'PLACA' && plate !== 'NULO';
+      if (!plate || plate === '' || plate === 'PLACA' || plate === 'NULO') return false;
+
+      const rawCd = cleanSheetValue(row[cdIdx]).toUpperCase().trim();
+      if (!rawCd || rawCd.startsWith('#') || rawCd === 'N/A' || rawCd === 'NA' || rawCd === '#N/A') return false;
+      return CD_VALIDOS.some(v => rawCd.includes(v));
     })
     .map((row): WorkshopActivityRecord => {
       const placa = normalizePlate(cleanSheetValue(row[placaIdx]));
+      const rawCd = cleanSheetValue(row[cdIdx]).toUpperCase().trim();
+      const cd = rawCd.includes('GALAPA') ? 'GALAPA' : 'LA ARENOSA';
       
       const rawFecha = cleanSheetValue(row[fechaIdx]);
       let fechaIngreso = parseFlexibleDate(rawFecha) || parseFlexibleDate(row[12]) || '2026-01-01';
@@ -5364,7 +5372,7 @@ const processMttrRows = (rows: any[][]): WorkshopActivityRecord[] => {
         fechaSalida: fechaIngreso,
         diasTaller: Math.round((mttrVal / 24) * 100) / 100,
         horasTaller: Math.round(mttrVal * 10) / 10,
-        cd: cleanSheetValue(row[cdIdx]) || 'LA ARENOSA',
+        cd,
         componentes: 'GENERAL',
         sistema: (cleanSheetValue(row[sistemaIdx]) || 'OTROS').toUpperCase(),
         insumosMenores: 'NINGUNO',
